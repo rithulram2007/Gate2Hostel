@@ -1,4 +1,4 @@
-import React, { createContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api, axiosPrivate } from '../services/api';
 
 export const AuthContext = createContext({});
@@ -7,121 +7,139 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [accessToken, setAccessToken] = useState(null);
   const [loading, setLoading] = useState(true);
+  const tokenRef = useRef(null);
+  const sessionVersion = useRef(0);
+  const pendingRefresh = useRef(null);
 
-  // Helper to refresh access token
-  const refreshAccessToken = useCallback(async () => {
-    try {
-      const response = await api.post('/auth/refresh', {}, { withCredentials: true });
-      const { accessToken: newToken } = response.data;
-      setAccessToken(newToken);
-
-      // Fetch user profile info with private client
-      const profileResponse = await axiosPrivate.get('/profile/me', {
-        headers: { Authorization: `Bearer ${newToken}` }
-      });
-      
-      setUser(profileResponse.data.user);
-      return newToken;
-    } catch (error) {
-      setAccessToken(null);
-      setUser(null);
-      throw error;
-    }
+  const updateAccessToken = useCallback((token) => {
+    tokenRef.current = token;
+    setAccessToken(token);
   }, []);
 
-  // Check login state on initial load
+  const refreshAccessToken = useCallback(() => {
+    const version = sessionVersion.current;
+    if (pendingRefresh.current?.version === version) {
+      return pendingRefresh.current.request;
+    }
+
+    const request = api.post('/auth/refresh', {}, { withCredentials: true })
+      .then(({ data }) => {
+        if (sessionVersion.current !== version) {
+          throw new Error('Session changed while refreshing');
+        }
+        updateAccessToken(data.accessToken);
+        return data.accessToken;
+      })
+      .catch((error) => {
+        if (sessionVersion.current === version) {
+          updateAccessToken(null);
+          setUser(null);
+        }
+        throw error;
+      })
+      .finally(() => {
+        if (pendingRefresh.current?.request === request) pendingRefresh.current = null;
+      });
+    pendingRefresh.current = { version, request };
+    return request;
+  }, [updateAccessToken]);
+
   useEffect(() => {
+    const requestInterceptor = axiosPrivate.interceptors.request.use((config) => {
+      if (!config.headers.Authorization && tokenRef.current) {
+        config.headers.Authorization = `Bearer ${tokenRef.current}`;
+      }
+      config.sessionVersion = sessionVersion.current;
+      return config;
+    });
+
+    const responseInterceptor = axiosPrivate.interceptors.response.use(undefined, async (error) => {
+      const request = error.config;
+      if (
+        error.response?.status !== 401 ||
+        !request ||
+        request.retried ||
+        request.sessionVersion !== sessionVersion.current
+      ) {
+        throw error;
+      }
+
+      request.retried = true;
+      const currentToken = tokenRef.current;
+      const token = currentToken && request.headers.Authorization !== `Bearer ${currentToken}`
+        ? currentToken
+        : await refreshAccessToken();
+      if (request.sessionVersion !== sessionVersion.current) throw error;
+      request.headers.Authorization = `Bearer ${token}`;
+      return axiosPrivate(request);
+    });
+
+    return () => {
+      axiosPrivate.interceptors.request.eject(requestInterceptor);
+      axiosPrivate.interceptors.response.eject(responseInterceptor);
+    };
+  }, [refreshAccessToken]);
+
+  useEffect(() => {
+    let active = true;
+    const version = sessionVersion.current;
+
     const initializeAuth = async () => {
       try {
-        await refreshAccessToken();
-      } catch (error) {
-        // Refresh token not found or invalid - user is not logged in
-        console.log('No active session found.');
+        const token = await refreshAccessToken();
+        const { data } = await api.get('/profile/me', {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (active && sessionVersion.current === version) setUser(data.user);
+      } catch {
+        if (active && sessionVersion.current === version) updateAccessToken(null);
       } finally {
-        setLoading(false);
+        if (active && sessionVersion.current === version) setLoading(false);
       }
     };
 
     initializeAuth();
-  }, [refreshAccessToken]);
+    return () => { active = false; };
+  }, [refreshAccessToken, updateAccessToken]);
 
-  // Login handler
-  const login = async (email, password) => {
+  const startSession = async (path, credentials) => {
+    const version = ++sessionVersion.current;
     setLoading(true);
     try {
-      const response = await api.post('/auth/login', { email, password }, { withCredentials: true });
-      const { accessToken: token, user: userData } = response.data;
-      setAccessToken(token);
-      setUser(userData);
-      return response.data;
-    } catch (error) {
-      throw error;
+      const { data } = await api.post(path, credentials, { withCredentials: true });
+      if (sessionVersion.current === version) {
+        updateAccessToken(data.accessToken);
+        setUser(data.user);
+      }
+      return data;
     } finally {
-      setLoading(false);
+      if (sessionVersion.current === version) setLoading(false);
     }
   };
 
-  // Google Login handler
-  const loginWithGoogle = async (idToken) => {
-    setLoading(true);
-    try {
-      const response = await api.post('/auth/google', { idToken }, { withCredentials: true });
-      const { accessToken: token, user: userData } = response.data;
-      setAccessToken(token);
-      setUser(userData);
-      return response.data;
-    } catch (error) {
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Register handler
-  const register = async (userData) => {
-    setLoading(true);
-    try {
-      const response = await api.post('/auth/register', userData, { withCredentials: true });
-      const { accessToken: token, user: newUser } = response.data;
-      setAccessToken(token);
-      setUser(newUser);
-      return response.data;
-    } catch (error) {
-      throw error;
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Logout handler
   const logout = async () => {
+    const version = ++sessionVersion.current;
+    updateAccessToken(null);
+    setUser(null);
     setLoading(true);
     try {
       await api.post('/auth/logout', {}, { withCredentials: true });
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error('Logout request failed', error.response?.status);
     } finally {
-      setAccessToken(null);
-      setUser(null);
-      setLoading(false);
+      if (sessionVersion.current === version) setLoading(false);
     }
-  };
-
-  // Update local user info
-  const updateUserInfo = (updatedUser) => {
-    setUser(updatedUser);
   };
 
   const value = {
     user,
     accessToken,
     loading,
-    login,
-    loginWithGoogle,
-    register,
+    login: (email, password) => startSession('/auth/login', { email, password }),
+    loginWithGoogle: (idToken) => startSession('/auth/google', { idToken }),
+    register: (userData) => startSession('/auth/register', userData),
     logout,
-    refreshAccessToken,
-    updateUserInfo
+    updateUserInfo: setUser
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -80,7 +80,7 @@ export const OrderDetails = () => {
       return;
     }
 
-    const currentUserId = user._id || user.id;
+    const currentUserId = user._id;
     const isStudentOwner = String(currentOrder.student?._id || currentOrder.student) === String(currentUserId);
     const isPartnerAssigned = currentOrder.partner && String(currentOrder.partner?._id || currentOrder.partner) === String(currentUserId);
     if (!isStudentOwner && !isPartnerAssigned) {
@@ -286,6 +286,7 @@ export const OrderDetails = () => {
       setSuccessMsg('You have accepted this delivery request!');
       await fetchOrder();
       await fetchMessages();
+      socketRef.current?.emit('join_room', orderId);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Failed to accept order');
     } finally {

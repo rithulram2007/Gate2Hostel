@@ -6,6 +6,10 @@ import { FiMail, FiLock, FiAlertCircle } from 'react-icons/fi';
 import { MdOutlineSecurity } from 'react-icons/md';
 import AuthLayout from '../layouts/AuthLayout';
 
+const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
+const googleEnabled = Boolean(googleClientId && googleClientId !== 'mock_client_id');
+const showTestAccounts = import.meta.env.MODE === 'test';
+
 export const Login = () => {
   const { login, loginWithGoogle } = useAuth();
   const [email, setEmail] = useState('');
@@ -59,7 +63,7 @@ export const Login = () => {
       const mockToken = `mock_token_${mockName.toLowerCase().replace(' ', '_')}`;
       await loginWithGoogle(mockToken);
       navigate(from, { replace: true });
-    } catch (err) {
+    } catch {
       setError('Mock login failed.');
     } finally {
       setSubmitting(false);
@@ -126,16 +130,16 @@ export const Login = () => {
           </button>
         </form>
 
-        <div className="relative flex items-center justify-center my-6">
+        {(googleEnabled || showTestAccounts) && <div className="relative flex items-center justify-center my-6">
           <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
           <span className="absolute bg-white dark:bg-slate-900 px-3 text-xs text-slate-400 font-medium">
             OR
           </span>
-        </div>
+        </div>}
 
         <div className="flex flex-col gap-3 justify-center items-center">
           {/* Google OAuth Login Wrapper */}
-          <div className="w-full flex justify-center">
+          {googleEnabled && <div className="w-full flex justify-center">
             <GoogleLogin
               onSuccess={handleGoogleSuccess}
               onError={() => setError('Google Sign In was unsuccessful.')}
@@ -144,10 +148,10 @@ export const Login = () => {
               shape="circle"
               width="320"
             />
-          </div>
+          </div>}
 
           {/* Quick Mock Bypass Options for evaluation */}
-          <div className="w-full mt-2 p-3 bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl border border-indigo-100/50 dark:border-indigo-900/30 flex flex-col items-center">
+          {showTestAccounts && <div className="w-full mt-2 p-3 bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl border border-indigo-100/50 dark:border-indigo-900/30 flex flex-col items-center">
             <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mb-2 flex items-center gap-1">
               <MdOutlineSecurity /> Evaluation Bypass Accounts
             </span>
@@ -167,7 +171,7 @@ export const Login = () => {
                 Ankit (Partner)
               </button>
             </div>
-          </div>
+          </div>}
         </div>
 
         <p className="text-center text-slate-500 dark:text-slate-400 text-xs mt-6">

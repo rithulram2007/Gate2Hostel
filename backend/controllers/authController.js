@@ -1,10 +1,25 @@
 import { OAuth2Client } from 'google-auth-library';
 import User from '../models/User.js';
 import ApiError from '../utils/apiError.js';
-import { generateAccessToken, generateRefreshToken, sendRefreshTokenCookie } from '../utils/jwt.js';
+import { generateAccessToken, generateRefreshToken, sendRefreshTokenCookie, clearRefreshTokenCookie } from '../utils/jwt.js';
 import jwt from 'jsonwebtoken';
-// Initialize Google OAuth Client
-const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID || 'mock_client_id');
+const client = new OAuth2Client();
+
+const sessionUser = (user) => ({
+  _id: user.id,
+  id: user.id, // Keep the original auth response field for existing API clients.
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  hostel: user.hostel,
+  block: user.block,
+  roomNumber: user.roomNumber,
+  phone: user.phone,
+  profilePhoto: user.profilePhoto,
+  isVerifiedPartner: user.isVerifiedPartner,
+  walletBalance: user.walletBalance,
+  totalDeliveries: user.totalDeliveries
+});
 
 // @desc    Register user
 // @route   POST /api/auth/register
@@ -43,19 +58,7 @@ export const register = async (req, res, next) => {
     res.status(201).json({
       success: true,
       accessToken,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        hostel: user.hostel,
-        block: user.block,
-        roomNumber: user.roomNumber,
-        phone: user.phone,
-        profilePhoto: user.profilePhoto,
-        isVerifiedPartner: user.isVerifiedPartner,
-        walletBalance: user.walletBalance
-      }
+      user: sessionUser(user)
     });
   } catch (error) {
     next(error);
@@ -98,19 +101,7 @@ export const login = async (req, res, next) => {
     res.status(200).json({
       success: true,
       accessToken,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        hostel: user.hostel,
-        block: user.block,
-        roomNumber: user.roomNumber,
-        phone: user.phone,
-        profilePhoto: user.profilePhoto,
-        isVerifiedPartner: user.isVerifiedPartner,
-        walletBalance: user.walletBalance
-      }
+      user: sessionUser(user)
     });
   } catch (error) {
     next(error);
@@ -147,10 +138,11 @@ export const googleLogin = async (req, res, next) => {
         sub: `mock_google_id_${idToken}`
       };
     } else {
-      const ticket = await client.verifyIdToken({
-        idToken,
-        audience: process.env.GOOGLE_CLIENT_ID
-      });
+      const audience = process.env.GOOGLE_CLIENT_ID?.trim();
+      if (!audience || audience === 'mock_client_id') {
+        return next(new ApiError('Google sign-in is not configured', 503));
+      }
+      const ticket = await client.verifyIdToken({ idToken, audience });
       payload = ticket.getPayload();
     }
 
@@ -197,22 +189,9 @@ export const googleLogin = async (req, res, next) => {
     res.status(200).json({
       success: true,
       accessToken,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        hostel: user.hostel,
-        block: user.block,
-        roomNumber: user.roomNumber,
-        phone: user.phone,
-        profilePhoto: user.profilePhoto,
-        isVerifiedPartner: user.isVerifiedPartner,
-        walletBalance: user.walletBalance
-      }
+      user: sessionUser(user)
     });
   } catch (error) {
-    console.error('Google Auth Validation Error:', error);
     return next(new ApiError('Google ID Token verification failed', 400));
   }
 };
@@ -257,10 +236,7 @@ export const refresh = async (req, res, next) => {
 // @route   POST /api/auth/logout
 // @access  Public
 export const logout = async (req, res, next) => {
-  res.cookie('refreshToken', 'none', {
-    httpOnly: true,
-    expires: new Date(Date.now() + 5 * 1000)
-  });
+  clearRefreshTokenCookie(res);
 
   res.status(200).json({
     success: true,

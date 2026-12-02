@@ -16,13 +16,19 @@ export const generateRefreshToken = (user) => {
   );
 };
 
-export const sendRefreshTokenCookie = (res, refreshToken) => {
-  const cookieOptions = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', // Lax works best locally across ports
-    maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-  };
+const refreshCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
+});
 
-  res.cookie('refreshToken', refreshToken, cookieOptions);
+export const sendRefreshTokenCookie = (res, refreshToken) => {
+  res.cookie('refreshToken', refreshToken, {
+    ...refreshCookieOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
+};
+
+export const clearRefreshTokenCookie = (res) => {
+  res.clearCookie('refreshToken', refreshCookieOptions());
 };
