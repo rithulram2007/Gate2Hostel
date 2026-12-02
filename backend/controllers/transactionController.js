@@ -1,5 +1,5 @@
 import Transaction from '../models/Transaction.js';
-import ApiError from '../utils/ApiError.js';
+import ApiError from '../utils/apiError.js';
 
 const VALID_TYPES = [
   'deposit',

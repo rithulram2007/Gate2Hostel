@@ -114,7 +114,7 @@ gate2hostel_modern/
 ## 🚀 Getting Started
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) (v18 or higher recommended)
+- [Node.js](https://nodejs.org/) (20.19+ on the 20.x line, or 22.12+)
 - [MongoDB](https://www.mongodb.com/) (running locally on port 27017 or a MongoDB Atlas URI)
 - [Git](https://git-scm.com/)
 
