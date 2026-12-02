@@ -15,8 +15,13 @@ async function freePort() {
   return port;
 }
 
-export async function createTestApi(t) {
-  const mongoUri = 'mongodb://127.0.0.1:27017/gate2hostel_auth_test_' + randomUUID().replaceAll('-', '');
+export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MONGO_URI || 'mongodb://127.0.0.1:27017') {
+  const uri = new URL(target);
+  if (uri.protocol !== 'mongodb:' || !['127.0.0.1', 'localhost'].includes(uri.hostname) || uri.username || uri.password) {
+    throw new Error('Integration tests require an isolated loopback MongoDB address');
+  }
+  uri.pathname = '/gate2hostel_test_' + randomUUID().replaceAll('-', '');
+  const mongoUri = uri.toString();
   const accessSecret = randomUUID();
 
   const database = await mongoose.createConnection(mongoUri, { serverSelectionTimeoutMS: 3000 }).asPromise();
@@ -49,16 +54,17 @@ export async function createTestApi(t) {
     stdio: 'ignore'
   });
 
-  async function request(path, { method = 'GET', body, token, cookie } = {}) {
+  async function request(path, { method = 'GET', body, token, cookie, key = method === 'POST' ? randomUUID() : null } = {}) {
     const response = await fetch(`http://127.0.0.1:${port}/api${path}`, {
       method,
       headers: {
         ...(body && { 'Content-Type': 'application/json' }),
         ...(token && { Authorization: `Bearer ${token}` }),
-        ...(cookie && { Cookie: cookie })
+        ...(cookie && { Cookie: cookie }),
+        ...(key && { 'Idempotency-Key': key })
       },
       body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(3000)
+      signal: AbortSignal.timeout(8000)
     });
     return {
       status: response.status,

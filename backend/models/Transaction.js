@@ -10,6 +10,7 @@ const TransactionSchema = new mongoose.Schema({
     type: Number,
     required: true
   },
+  amountExact: { type: mongoose.Schema.Types.Decimal128, select: false },
   type: {
     type: String,
     enum: ['deposit', 'withdrawal', 'reward_payment', 'reward_received', 'security_deposit', 'deposit_refund'],
@@ -37,6 +38,7 @@ const TransactionSchema = new mongoose.Schema({
 
 // Index for efficient user transaction history queries (newest first)
 TransactionSchema.index({ user: 1, createdAt: -1 });
+TransactionSchema.index({ order: 1, type: 1 });
 
 const Transaction = mongoose.model('Transaction', TransactionSchema);
 export default Transaction;

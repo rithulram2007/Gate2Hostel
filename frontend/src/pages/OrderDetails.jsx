@@ -338,13 +338,11 @@ export const OrderDetails = () => {
       setSuccessMsg('Delivery verified and completed! Wallet reward has been released.');
       
       // Update partner wallet balance locally
-      if (user) {
-        updateUserInfo({
-          ...user,
-          walletBalance: (user.walletBalance || 0) + (response.data.order?.rewardAmount || order?.rewardAmount || 0),
-          totalDeliveries: (user.totalDeliveries || 0) + 1
-        });
-      }
+      updateUserInfo((current) => ({
+        ...current,
+        walletBalance: response.data.walletBalance,
+        totalDeliveries: response.data.totalDeliveries
+      }));
       setOtpInput('');
       await fetchOrder();
     } catch (err) {
@@ -368,15 +366,12 @@ export const OrderDetails = () => {
     setSuccessMsg('');
     setSubmittingAction(true);
     try {
-      await axiosPrivate.put(`/orders/${orderId}/cancel`);
+      const { data } = await axiosPrivate.put(`/orders/${orderId}/cancel`);
       setSuccessMsg('Order cancelled successfully.');
 
       // If student cancelled, refund was issued
-      if (isOwner && user) {
-        updateUserInfo({
-          ...user,
-          walletBalance: (user.walletBalance || 0) + (order?.rewardAmount || 0)
-        });
+      if (data.walletBalance !== undefined) {
+        updateUserInfo((current) => ({ ...current, walletBalance: data.walletBalance }));
       }
 
       await fetchOrder();

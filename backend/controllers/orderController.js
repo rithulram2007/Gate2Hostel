@@ -3,6 +3,8 @@ import Order, { DELIVERED_STATUSES, PICKED_UP_STATUSES, normalizeOrderStatus } f
 import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
+import { legacyAmount, parseAmount } from '../utils/money.js';
+import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, requireWalletTransactions, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
 import cloudinary from 'cloudinary';
 
 const OTP_LIFETIME = 30 * 60 * 1000;
@@ -56,119 +58,109 @@ const requireParticipant = async (orderId, field, userId, select = '') => {
   return order;
 };
 
-// @desc    Create new order
-// @route   POST /api/orders
-// @access  Private
+const uploadOrderImage = async (file) => {
+  if (!file) return '';
+  if (!process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME === 'mock_cloud_name') {
+    return 'data:' + file.mimetype + ';base64,' + file.buffer.toString('base64');
+  }
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.v2.uploader.upload_stream({ folder: 'gate2hostel/orders' }, (error, result) => {
+      if (result) resolve(result.secure_url);
+      else reject(error);
+    });
+    stream.end(file.buffer);
+  });
+};
+
+// @desc    Create an order and reserve its reward
 export const createOrder = async (req, res, next) => {
-  const { category, itemName, pickupLocation, dropHostel, rewardAmount, expectedTime, specialInstructions } = req.body;
-
-  // Strict input validation & boundaries
-  if (!itemName || typeof itemName !== 'string' || itemName.trim() === '') {
-    return next(new ApiError('Please specify the item name(s)', 400));
-  }
-  if (itemName.trim().length > 100) {
-    return next(new ApiError('Item name cannot exceed 100 characters', 400));
-  }
-  if (specialInstructions && typeof specialInstructions === 'string' && specialInstructions.trim().length > 500) {
-    return next(new ApiError('Special instructions cannot exceed 500 characters', 400));
-  }
-
-  const requiredReward = Number(rewardAmount);
-  if (isNaN(requiredReward) || requiredReward < 10) {
-    return next(new ApiError('Reward amount must be at least ₹10', 400));
-  }
-
-  let escrowDeducted = false;
-  let createdOrder = null;
-
   try {
-    // Atomic escrow deduction: only succeeds if balance >= requiredReward
-    const student = await User.findOneAndUpdate(
-      { _id: req.user.id, walletBalance: { $gte: requiredReward } },
-      { $inc: { walletBalance: -requiredReward } },
-      { new: true }
-    );
-
-    if (!student) {
-      return next(new ApiError('Insufficient wallet balance. Please deposit funds first.', 400));
+    const { category, itemName, pickupLocation, dropHostel, rewardAmount, expectedTime, specialInstructions = '' } = req.body;
+    if (typeof itemName !== 'string' || !itemName.trim() || itemName.trim().length > 100) {
+      throw new ApiError('Item name must contain 1 to 100 characters', 400);
     }
-    escrowDeducted = true;
-
-    // Handle image upload if present
-    let attachmentImage = '';
-    if (req.file) {
-      if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_CLOUD_NAME !== 'mock_cloud_name') {
-        const uploadFromBuffer = () => {
-          return new Promise((resolve, reject) => {
-            const stream = cloudinary.v2.uploader.upload_stream(
-              { folder: 'gate2hostel/orders' },
-              (error, result) => {
-                if (result) resolve(result.secure_url);
-                else reject(error);
-              }
-            );
-            stream.end(req.file.buffer);
-          });
-        };
-        attachmentImage = await uploadFromBuffer();
-      } else {
-        // Base64 mock fallback
-        const base64Image = req.file.buffer.toString('base64');
-        attachmentImage = `data:${req.file.mimetype};base64,${base64Image}`;
-      }
+    if (typeof specialInstructions !== 'string' || specialInstructions.trim().length > 500) {
+      throw new ApiError('Special instructions cannot exceed 500 characters', 400);
     }
 
-    // Create Order
-    createdOrder = await Order.create({
-      student: req.user.id,
-      category,
-      itemName: itemName.trim(),
-      pickupLocation,
-      dropHostel,
-      rewardAmount: requiredReward,
-      expectedTime,
-      specialInstructions: specialInstructions ? specialInstructions.trim() : '',
-      attachmentImage,
-      status: 'pending'
-    });
+    const reward = parseAmount(rewardAmount, { minimum: 10, label: 'Reward' });
+    const orderFields = {
+      student: req.user.id, category, itemName: itemName.trim(), pickupLocation, dropHostel,
+      rewardAmount: reward, expectedTime, specialInstructions: specialInstructions.trim()
+    };
+    const attachment = req.file && [req.file.mimetype, crypto.createHash('sha256').update(req.file.buffer).digest('hex')];
+    const request = walletRequest(req, 'reserve_order_reward', [orderFields, attachment ?? null]);
 
-    // Create transaction log
-    await Transaction.create({
-      user: req.user.id,
-      amount: -requiredReward,
-      type: 'reward_payment',
-      order: createdOrder._id,
-      status: 'success',
-      description: 'Order Reward Escrow'
-    });
+    await requireWalletTransactions();
+    const receipt = await findReceipt(request);
+    const result = receipt ? { orderId: receipt.order, replayed: true } : await createReservedOrder(req, orderFields, request);
+    const order = result.order ?? await Order.findById(result.orderId);
+    if (!order) throw new ApiError('The recorded order is unavailable', 409);
 
-    // Emit live order feed update to all online users
-    req.io.emit('order_created', {
-      id: createdOrder._id,
-      category,
-      itemName: createdOrder.itemName,
-      pickupLocation,
-      dropHostel,
-      rewardAmount: requiredReward,
-      expectedTime
-    });
-
+    if (!result.replayed) {
+      req.io.emit('order_created', {
+        id: order.id, category: order.category, itemName: order.itemName, pickupLocation: order.pickupLocation,
+        dropHostel: order.dropHostel, rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
+      });
+    }
     res.status(201).json({
       success: true,
       message: 'Order created and reward locked successfully',
-      order: createdOrder
+      order,
+      walletBalance: (await loadWallet(req.user.id)).walletBalance,
+      replayed: result.replayed
     });
-
   } catch (error) {
-    if (createdOrder) {
-      await Order.findByIdAndDelete(createdOrder._id).catch(() => {});
-    }
-    if (escrowDeducted) {
-      // Rollback escrow if order creation or transaction logging failed
-      await User.findByIdAndUpdate(req.user.id, { $inc: { walletBalance: requiredReward } });
-    }
     next(error);
   }
+};
+
+const createReservedOrder = async (req, orderFields, request) => {
+  // Keep the external upload outside MongoDB's retried callback.
+  if (req.file) await new Order(orderFields).validate();
+  const attachmentImage = await uploadOrderImage(req.file);
+  return walletTransaction(async (session) => {
+    const receipt = await findReceipt(request, session);
+    if (receipt) return { orderId: receipt.order, replayed: true };
+
+    const wallet = await loadWallet(req.user.id, session);
+    applyWalletChange(wallet, -orderFields.rewardAmount);
+    await wallet.save({ session });
+    const order = await new Order({ ...orderFields, attachmentImage }).save({ session });
+    await recordWalletEntry({
+      user: wallet._id, amount: -order.rewardAmount, type: 'reward_payment', order: order._id,
+      description: 'Order Reward Escrow'
+    }, session);
+    await saveReceipt(request, session, order._id);
+    return { order, replayed: false };
+  });
+};
+
+const settlementEntries = ['reward_received', 'deposit_refund'];
+
+const reservedReward = async (order, session) => {
+  const reward = legacyAmount(order.rewardAmount);
+  const reservations = await Transaction.find({
+    order: order._id, user: order.student, type: 'reward_payment', status: 'success'
+  }).limit(2).session(session);
+
+  const settled = await Transaction.exists({
+    order: order._id, type: { $in: settlementEntries }, status: 'success'
+  }).session(session);
+
+  if (!Number.isFinite(reward) || reward < 10 || reservations.length !== 1 ||
+      legacyAmount(reservations[0].amount) !== -reward || settled) {
+    throw new ApiError('This order?s wallet records require reconciliation before settlement', 409);
+  }
+  return reward;
+};
+
+const priorSettlement = async (orderId, userId, type, terminalStatuses, session) => {
+  const participant = type === 'reward_received' ? 'partner' : 'student';
+  const order = await Order.findOne({ _id: orderId, [participant]: userId, status: { $in: terminalStatuses } }).session(session);
+  if (!order) return null;
+  const entry = await Transaction.exists({ order: order._id, user: userId, type, status: 'success' }).session(session);
+  return entry ? { order, replayed: true } : null;
 };
 
 // @desc    Get all orders (with filters, pagination & sorting)
@@ -397,16 +389,32 @@ export const completeOrder = async (req, res, next) => {
       status: { $in: PICKED_UP_STATUSES },
       $expr: validOtp
     };
-    const deliveredOrder = await Order.findOneAndUpdate(
-      { ...activeOrder, otp },
-      {
-        $set: { status: 'delivered', otpAttempts: 0, updatedAt: new Date() },
-        $unset: { otp: '', otpSentAt: '' }
-      },
-      { new: true }
-    );
+    const result = await walletTransaction(async (session) => {
+      const prior = await priorSettlement(req.params.id, req.user.id, 'reward_received', DELIVERED_STATUSES, session);
+      if (prior) return prior;
+      const order = await Order.findOneAndUpdate(
+        { ...activeOrder, otp },
+        {
+          $set: { status: 'delivered', otpAttempts: 0, updatedAt: new Date() },
+          $unset: { otp: '', otpSentAt: '' }
+        },
+        { new: true, session }
+      );
+      if (!order) return null;
+      const amount = await reservedReward(order, session);
+      const partner = await loadWallet(req.user.id, session);
+      applyWalletChange(partner, amount);
+      partner.totalDeliveries += 1;
+      await updateCompletionRate(partner, 100, session);
 
-    if (!deliveredOrder) {
+      await recordWalletEntry({
+        user: partner._id, amount, type: 'reward_received', order: order._id,
+        description: 'Delivery Reward Received'
+      }, session);
+      return { order, replayed: false };
+    });
+
+    if (!result) {
       const failedAttempt = await Order.findOneAndUpdate(
         { ...activeOrder, otp: { $type: 'string', $ne: otp } },
         [{ $set: { otpAttempts: { $add: [{ $ifNull: ['$otpAttempts', 0] }, 1] } } }],
@@ -433,46 +441,31 @@ export const completeOrder = async (req, res, next) => {
       throw new ApiError('The delivery code changed. Check with the requester and try again.', 409);
     }
 
-    // Only the request that claimed the delivery can reach the existing payout path.
-    const partnerUser = await User.findByIdAndUpdate(
-      req.user.id,
-      { $inc: { walletBalance: deliveredOrder.rewardAmount, totalDeliveries: 1 } },
-      { new: true }
-    );
-    await updateCompletionRate(partnerUser);
-
-    await Transaction.create({
-      user: req.user.id,
-      amount: deliveredOrder.rewardAmount,
-      type: 'reward_received',
-      order: deliveredOrder._id,
-      status: 'success',
-      description: 'Delivery Reward Received'
-    });
-
-    notifyOrder(req.io, deliveredOrder);
+    if (!result.replayed) notifyOrder(req.io, result.order);
+    const wallet = await loadWallet(req.user.id);
     res.status(200).json({
       success: true,
       message: 'Order verified and delivered. Wallet payout completed.',
-      order: deliveredOrder
+      order: result.order,
+      walletBalance: wallet.walletBalance,
+      totalDeliveries: wallet.totalDeliveries,
+      replayed: result.replayed
     });
   } catch (error) {
     next(error);
   }
 };
 
-const updateCompletionRate = async (partner, emptyRate = 100) => {
-  const [assigned, delivered] = await Promise.all([
-    Order.countDocuments({ partner: partner._id }),
-    Order.countDocuments({ partner: partner._id, status: { $in: DELIVERED_STATUSES } })
-  ]);
+const updateCompletionRate = async (partner, emptyRate = 100, session = null) => {
+  const assigned = await Order.countDocuments({ partner: partner._id }).session(session);
+  const delivered = await Order.countDocuments({ partner: partner._id, status: { $in: DELIVERED_STATUSES } }).session(session);
   partner.completionRate = assigned > 0 ? Math.round((delivered / assigned) * 100) : emptyRate;
   if (emptyRate === 0 && partner.completionRate < 95) {
     partner.statusBadge = 'none';
   } else if (emptyRate === 100 && partner.totalDeliveries >= 10 && partner.averageRating >= 4.7 && partner.completionRate >= 95) {
     partner.statusBadge = 'trusted';
   }
-  await partner.save();
+  await partner.save({ session });
 };
 
 // @desc    Cancel or release an order before pickup
@@ -486,27 +479,38 @@ export const cancelOrder = async (req, res, next) => {
 
     const resetCode = { $unset: { otp: '', otpSentAt: '' } };
     if (isStudent) {
-      const cancelled = await Order.findOneAndUpdate(
-        { _id: order._id, student: req.user.id, status: { $in: ['pending', 'accepted'] } },
-        { ...resetCode, $set: { status: 'cancelled', otpAttempts: 0, updatedAt: new Date() } },
-        { new: true }
-      );
-      if (!cancelled) throw new ApiError('Orders can only be cancelled before pickup', 409);
+      const result = await walletTransaction(async (session) => {
+        const prior = await priorSettlement(order._id, req.user.id, 'deposit_refund', ['cancelled'], session);
+        if (prior) return prior;
+        const cancelled = await Order.findOneAndUpdate(
+          { _id: order._id, student: req.user.id, status: { $in: ['pending', 'accepted'] } },
+          { ...resetCode, $set: { status: 'cancelled', otpAttempts: 0, updatedAt: new Date() } },
+          { new: true, session }
+        );
+        if (!cancelled) throw new ApiError('Orders can only be cancelled before pickup', 409);
 
-      // Only the request that claimed cancellation can issue the refund.
-      await User.findByIdAndUpdate(cancelled.student, { $inc: { walletBalance: cancelled.rewardAmount } });
-      await Transaction.create({
-        user: cancelled.student,
-        amount: cancelled.rewardAmount,
-        type: 'deposit_refund',
-        order: cancelled._id,
-        status: 'success',
-        description: 'Order Reward Refund'
+        const amount = await reservedReward(cancelled, session);
+        const wallet = await loadWallet(req.user.id, session);
+        applyWalletChange(wallet, amount);
+        await wallet.save({ session });
+        await recordWalletEntry({
+          user: wallet._id, amount, type: 'deposit_refund', order: cancelled._id,
+          description: 'Order Reward Refund'
+        }, session);
+        return { order: cancelled, replayed: false };
       });
 
-      notifyOrder(req.io, cancelled);
-      req.io.emit('order_cancelled', { orderId: cancelled.id });
-      return res.status(200).json({ success: true, message: 'Order cancelled. Reward refunded to wallet.', order: cancelled });
+      if (!result.replayed) {
+        notifyOrder(req.io, result.order);
+        req.io.emit('order_cancelled', { orderId: result.order.id });
+      }
+      return res.status(200).json({
+        success: true,
+        message: 'Order cancelled. Reward refunded to wallet.',
+        order: result.order,
+        walletBalance: (await loadWallet(req.user.id)).walletBalance,
+        replayed: result.replayed
+      });
     }
 
     const reopened = await Order.findOneAndUpdate(

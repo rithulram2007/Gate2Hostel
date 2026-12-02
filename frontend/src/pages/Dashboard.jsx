@@ -22,6 +22,7 @@ export const Dashboard = () => {
   const { darkMode, toggleTheme } = useTheme();
   const axiosPrivate = useAxiosPrivate();
   const liveFeedRefresh = useRef(null);
+  const pendingWalletPosts = useRef(new Map());
 
   // States
   const [activeTab, setActiveTab] = useState('student'); // 'student' | 'partner'
@@ -148,20 +149,35 @@ export const Dashboard = () => {
   }, [accessToken, fetchPersonalHistory]);
 
   // Create Order handler
+  const postWalletAction = async (url, data, headers = {}) => {
+    const isForm = data instanceof FormData;
+    const fields = isForm ? [...data].filter(([, value]) => typeof value === 'string') : data;
+    const fingerprint = JSON.stringify(fields);
+    const image = isForm ? data.get('image') : null;
+    let intent = pendingWalletPosts.current.get(url);
+    if (!intent || intent.fingerprint !== fingerprint || intent.image !== image) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16));
+      const key = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+      intent = { key, fingerprint, image };
+      pendingWalletPosts.current.set(url, intent);
+    }
+
+    const response = await axiosPrivate.post(url, data, {
+      headers: { ...headers, 'Idempotency-Key': intent.key }
+    });
+    if (pendingWalletPosts.current.get(url) === intent) pendingWalletPosts.current.delete(url);
+    return response;
+  };
+
   const handleCreateOrder = async (formData) => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const response = await axiosPrivate.post('/orders', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' }
-      });
+      const response = await postWalletAction('/orders', formData, { 'Content-Type': 'multipart/form-data' });
       setSuccessMsg('Request posted successfully!');
       
       // Update wallet balance locally
-      updateUserInfo({
-        ...user,
-        walletBalance: user.walletBalance - response.data.order.rewardAmount
-      });
+      updateUserInfo((current) => ({ ...current, walletBalance: response.data.walletBalance }));
       setTxRefreshTrigger((prev) => prev + 1);
       fetchPersonalHistory();
     } catch (err) {
@@ -211,11 +227,11 @@ export const Dashboard = () => {
       setSuccessMsg('Verification successful! Wallet reward released.');
       
       // Update wallet balance locally
-      updateUserInfo({
-        ...user,
-        walletBalance: user.walletBalance + response.data.order.rewardAmount,
-        totalDeliveries: user.totalDeliveries + 1
-      });
+      updateUserInfo((current) => ({
+        ...current,
+        walletBalance: response.data.walletBalance,
+        totalDeliveries: response.data.totalDeliveries
+      }));
       setTxRefreshTrigger((prev) => prev + 1);
       fetchPersonalHistory();
     } catch (err) {
@@ -224,19 +240,15 @@ export const Dashboard = () => {
   };
 
   // Cancel Order handler
-  const handleCancelOrder = async (orderId, rewardAmount, isPlacedByMe) => {
+  const handleCancelOrder = async (orderId) => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      await axiosPrivate.put(`/orders/${orderId}/cancel`);
+      const { data } = await axiosPrivate.put(`/orders/${orderId}/cancel`);
       setSuccessMsg('Cancellation success.');
       
-      if (isPlacedByMe) {
-        // Refund student wallet
-        updateUserInfo({
-          ...user,
-          walletBalance: user.walletBalance + Number(rewardAmount)
-        });
+      if (data.walletBalance !== undefined) {
+        updateUserInfo((current) => ({ ...current, walletBalance: data.walletBalance }));
       }
       
       setTxRefreshTrigger((prev) => prev + 1);
@@ -256,16 +268,13 @@ export const Dashboard = () => {
 
     setSubmittingWallet(true);
     try {
-      const response = await axiosPrivate.post('/profile/wallet/deposit', { amount: Number(walletAmount) });
+      const response = await postWalletAction('/profile/wallet/deposit', { amount: walletAmount });
       setSuccessMsg(`Deposited ₹${walletAmount} successfully!`);
-      updateUserInfo({
-        ...user,
-        walletBalance: response.data.walletBalance
-      });
+      updateUserInfo((current) => ({ ...current, walletBalance: response.data.walletBalance }));
       setWalletAmount('');
       setTxRefreshTrigger((prev) => prev + 1);
     } catch (err) {
-      setErrorMsg('Deposit simulation failed.');
+      setErrorMsg(err.response?.data?.message || 'Deposit simulation failed.');
     } finally {
       setSubmittingWallet(false);
     }
@@ -276,7 +285,7 @@ export const Dashboard = () => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const response = await axiosPrivate.post('/profile/partner/verify');
+      const response = await postWalletAction('/profile/partner/verify', {});
       setSuccessMsg('Verified Partner Badge Activated!');
       updateUserInfo(response.data.user);
       setTxRefreshTrigger((prev) => prev + 1);
@@ -290,7 +299,7 @@ export const Dashboard = () => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      const response = await axiosPrivate.post('/profile/partner/refund');
+      const response = await postWalletAction('/profile/partner/refund', {});
       setSuccessMsg('Security deposit refunded and verification badge removed.');
       updateUserInfo(response.data.user);
       setTxRefreshTrigger((prev) => prev + 1);
@@ -502,6 +511,9 @@ export const Dashboard = () => {
                 <input
                   type="number"
                   required
+                  min="0.01"
+                  max="10000"
+                  step="0.01"
                   placeholder="500"
                   value={walletAmount}
                   onChange={(e) => setWalletAmount(e.target.value)}
@@ -664,7 +676,7 @@ export const Dashboard = () => {
                           {ord.status !== 'picked_up' && (
                             <button
                               type="button"
-                              onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, true)}
+                              onClick={() => handleCancelOrder(ord._id)}
                               className="w-full py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
                             >
                               <FiXCircle /> Cancel Request
@@ -794,7 +806,7 @@ export const Dashboard = () => {
                               {ord.status === 'accepted' && (
                                 <button
                                   type="button"
-                                  onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, false)}
+                                  onClick={() => handleCancelOrder(ord._id)}
                                   className="w-full py-1 bg-red-50 hover:bg-red-100 dark:bg-red-950/10 text-red-650 hover:text-red-500 rounded-lg text-[10px] font-bold transition-all"
                                 >
                                   Cancel Delivery Run

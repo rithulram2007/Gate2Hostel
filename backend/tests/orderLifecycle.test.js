@@ -88,7 +88,8 @@ test('only one partner accepts and each lifecycle action checks state and owners
   assert.equal((await action(winner, id, 'deliver', { otp: previous })).status, 400);
 
   const deliveries = await Promise.all([action(winner, id, 'deliver', { otp: fresh.otp }), action(winner, id, 'complete', { otp: fresh.otp })]);
-  assert.deepEqual(deliveries.map(({ status }) => status).sort(), [200, 409]);
+  assert.deepEqual(deliveries.map(({ status }) => status), [200, 200]);
+  assert.deepEqual(deliveries.map(({ body }) => body.replayed).sort(), [false, true]);
   const delivered = (await details(owner, id)).body.order;
   assert.equal(delivered.status, 'delivered');
   assert.equal(delivered.otp, undefined);
@@ -126,7 +127,8 @@ test('legacy orders, reopening, and cancellation retain history and refund behav
   assert.equal((await action(partner, pending, 'cancel')).status, 403);
 
   const cancels = await Promise.all([action(owner, pending, 'cancel'), action(owner, pending, 'cancel')]);
-  assert.deepEqual(cancels.map(({ status }) => status).sort(), [200, 409]);
+  assert.deepEqual(cancels.map(({ status }) => status), [200, 200]);
+  assert.deepEqual(cancels.map(({ body }) => body.replayed).sort(), [false, true]);
   const unassigned = await create();
   assert.equal((await action(owner, unassigned, 'cancel')).body.order.status, 'cancelled');
   assert.equal((await as(owner, '/profile/me')).body.user.walletBalance, 200);

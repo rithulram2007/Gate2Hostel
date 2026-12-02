@@ -2,6 +2,8 @@ import User from '../models/User.js';
 import Review from '../models/Review.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
+import { parseAmount } from '../utils/money.js';
+import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
 import cloudinary from 'cloudinary';
 
 // @desc    Get current user profile
@@ -112,152 +114,89 @@ export const updateProfilePhoto = async (req, res, next) => {
   }
 };
 
-// @desc    Deposit wallet amount (Simulated)
-// @route   POST /api/profile/wallet/deposit
-// @access  Private
+const changeWallet = async (req, entry, apply) => {
+  const request = walletRequest(req, entry.description, entry.amount);
+  const replayed = await walletTransaction(async (session) => {
+    if (await findReceipt(request, session)) return true;
+    const user = await loadWallet(req.user.id, session);
+    await apply(user, session);
+    await user.save({ session });
+    await recordWalletEntry({ user: user._id, ...entry }, session);
+    await saveReceipt(request, session);
+    return false;
+  });
+  const user = await User.findById(req.user.id);
+  if (!user) throw new ApiError('Wallet owner not found', 404);
+  return { user, replayed };
+};
+
+const SECURITY_DEPOSIT = 500;
+
+const checkSecurityDepositLedger = async (user, expected, session) => {
+  const [ledger] = await Transaction.aggregate([
+    { $match: {
+      user: user._id, order: null, status: 'success',
+      $or: [{ type: 'security_deposit' }, { type: 'deposit_refund', description: 'Security Deposit Refund' }]
+    } },
+    { $group: { _id: null, held: { $sum: { $ifNull: ['$amountExact', { $toDecimal: '$amount' }] } } } }
+  ]).session(session);
+  if (Number(ledger?.held.toString() ?? 0) !== expected) {
+    throw new ApiError('Partner deposit records require reconciliation before this operation', 409);
+  }
+};
+
+// @desc    Simulated wallet top-up
 export const depositWallet = async (req, res, next) => {
-  const { amount } = req.body;
-
-  // Strict input safety checks
-  if (amount === undefined || amount === null || typeof amount === 'boolean' || amount === '') {
-    return next(new ApiError('Please provide a valid deposit amount', 400));
-  }
-
-  const numericAmount = Number(amount);
-
-  if (isNaN(numericAmount) || !Number.isFinite(numericAmount) || numericAmount <= 0) {
-    return next(new ApiError('Please provide a valid positive deposit amount', 400));
-  }
-
-  if (numericAmount > 10000) {
-    return next(new ApiError('Maximum deposit amount per transaction is ₹10,000', 400));
-  }
-
-  // Normalize to 2 decimal places
-  const normalizedAmount = Math.round(numericAmount * 100) / 100;
-
-  if (normalizedAmount <= 0) {
-    return next(new ApiError('Please provide a valid positive deposit amount', 400));
-  }
-
   try {
-    const user = await User.findByIdAndUpdate(
-      req.user.id,
-      { $inc: { walletBalance: normalizedAmount } },
-      { new: true }
-    );
-
-    if (!user) {
-      return next(new ApiError('User not found', 404));
-    }
-
-    // Log ledger transaction
-    try {
-      await Transaction.create({
-        user: user._id,
-        amount: normalizedAmount,
-        type: 'deposit',
-        status: 'success',
-        description: 'Wallet Top-up'
-      });
-    } catch (txErr) {
-      // Rollback wallet balance if transaction logging fails to preserve consistency
-      await User.findByIdAndUpdate(user._id, { $inc: { walletBalance: -normalizedAmount } });
-      throw txErr;
-    }
-
+    const amount = parseAmount(req.body?.amount, { minimum: 0.01, maximum: 10000, label: 'Deposit' });
+    const { user, replayed } = await changeWallet(req, { amount, type: 'deposit', description: 'Wallet Top-up' },
+      (wallet) => applyWalletChange(wallet, amount));
     res.status(200).json({
       success: true,
-      message: `Successfully deposited ₹${normalizedAmount} into wallet`,
-      walletBalance: user.walletBalance
+      message: 'Wallet top-up completed',
+      walletBalance: user.walletBalance,
+      replayed
     });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Pay security deposit (₹500) to become Verified Partner
-// @route   POST /api/profile/partner/verify
-// @access  Private
+// @desc    Lock the simulated security deposit and activate partner verification
 export const paySecurityDeposit = async (req, res, next) => {
   try {
-    const user = await User.findOneAndUpdate(
-      {
-        _id: req.user.id,
-        isVerifiedPartner: false,
-        walletBalance: { $gte: 500 }
-      },
-      {
-        $inc: { walletBalance: -500 },
-        $set: { isVerifiedPartner: true, securityDepositPaid: true }
-      },
-      { new: true }
-    );
-
-    if (!user) {
-      const existing = await User.findById(req.user.id);
-      if (!existing) return next(new ApiError('User not found', 404));
-      if (existing.isVerifiedPartner) {
-        return next(new ApiError('You are already a Verified Partner', 400));
-      }
-      return next(new ApiError('Insufficient wallet balance. You need ₹500 to pay the security deposit.', 400));
-    }
-
-    // Log transaction
-    await Transaction.create({
-      user: user._id,
-      amount: -500,
-      type: 'security_deposit',
-      status: 'success',
-      description: 'Partner Security Deposit'
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Verified Partner badge activated. ₹500 security deposit paid.',
-      user
-    });
+    const { user, replayed } = await changeWallet(req,
+      { amount: -SECURITY_DEPOSIT, type: 'security_deposit', description: 'Partner Security Deposit' },
+      async (wallet, session) => {
+        if (wallet.isVerifiedPartner || wallet.securityDepositPaid) {
+          throw new ApiError('A partner security deposit is already active', 409);
+        }
+        await checkSecurityDepositLedger(wallet, 0, session);
+        applyWalletChange(wallet, -SECURITY_DEPOSIT, 'Insufficient wallet balance for the security deposit');
+        wallet.isVerifiedPartner = true;
+        wallet.securityDepositPaid = true;
+      });
+    res.status(200).json({ success: true, message: 'Partner security deposit processed', user, replayed });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Refund security deposit and deactivate Verified status
-// @route   POST /api/profile/partner/refund
-// @access  Private
+// @desc    Refund a held security deposit and deactivate partner verification
 export const refundSecurityDeposit = async (req, res, next) => {
   try {
-    const user = await User.findOneAndUpdate(
-      {
-        _id: req.user.id,
-        isVerifiedPartner: true,
-        securityDepositPaid: true
-      },
-      {
-        $inc: { walletBalance: 500 },
-        $set: { isVerifiedPartner: false, securityDepositPaid: false }
-      },
-      { new: true }
-    );
-
-    if (!user) {
-      return next(new ApiError('No security deposit found to refund', 400));
-    }
-
-    // Log transaction
-    await Transaction.create({
-      user: user._id,
-      amount: 500,
-      type: 'deposit_refund',
-      status: 'success',
-      description: 'Security Deposit Refund'
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Security deposit refunded. Verified Partner badge deactivated.',
-      user
-    });
+    const { user, replayed } = await changeWallet(req,
+      { amount: SECURITY_DEPOSIT, type: 'deposit_refund', description: 'Security Deposit Refund' },
+      async (wallet, session) => {
+        if (!wallet.isVerifiedPartner || !wallet.securityDepositPaid) {
+          throw new ApiError('No security deposit found to refund', 409);
+        }
+        await checkSecurityDepositLedger(wallet, -SECURITY_DEPOSIT, session);
+        applyWalletChange(wallet, SECURITY_DEPOSIT);
+        wallet.isVerifiedPartner = false;
+        wallet.securityDepositPaid = false;
+      });
+    res.status(200).json({ success: true, message: 'Partner security deposit refund processed', user, replayed });
   } catch (error) {
     next(error);
   }

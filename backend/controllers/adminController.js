@@ -27,7 +27,7 @@ export const getAnalytics = async (req, res, next) => {
       Order.countDocuments({ status: 'pending' }),
       Transaction.aggregate([
         { $match: { type: 'reward_received', status: 'success' } },
-        { $group: { _id: null, totalRevenue: { $sum: '$amount' } } }
+        { $group: { _id: null, totalRevenue: { $sum: { $ifNull: ['$amountExact', { $toDecimal: '$amount' }] } } } }
       ]),
       User.find({ totalDeliveries: { $gt: 0 } })
         .select('name email averageRating totalDeliveries completionRate isVerifiedPartner')
@@ -50,7 +50,7 @@ export const getAnalytics = async (req, res, next) => {
         cancelledOrders,
         pendingOrders,
         completionRate: totalOrders > 0 ? Math.round((completedOrders / totalOrders) * 100) : 0,
-        totalRevenue: revenueStats[0]?.totalRevenue || 0,
+        totalRevenue: Number(revenueStats[0]?.totalRevenue?.toString() ?? 0),
         topPartners,
         categoryBreakdown
       }

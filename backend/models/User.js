@@ -60,6 +60,7 @@ const UserSchema = new mongoose.Schema({
     default: 0.0,
     min: [0, 'Balance cannot be negative']
   },
+  walletBalanceExact: { type: mongoose.Schema.Types.Decimal128, select: false },
   isVerified: {
     type: Boolean,
     default: false

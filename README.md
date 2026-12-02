@@ -35,8 +35,8 @@ A modern, secure, full-stack peer-to-peer campus delivery platform designed for 
 - **Real-Time Notifications:** Instant alerts for order updates, assignments, and deliveries.
 
 ### 3. In-App Wallet & Transactions
-- **Campus Wallet:** Balance mutations for rewards and fees with atomic MongoDB operations.
-- **Transaction Ledger:** Complete history of wallet transactions with status auditing.
+- **Simulated campus wallet:** Top-ups, reward reservations, delivery payouts, and refunds commit with their ledger entries in MongoDB transactions. New amounts accept up to two decimal places.
+- **Safe retries:** Send an `Idempotency-Key` header on order creation, top-ups, security deposits, and security-deposit refunds. Reuse the same key for retries of the same action. Delivery and cancellation use the order itself to identify a completed settlement.
 
 ### 4. Reviews & Dispute Resolution
 - **Peer Ratings:** Students and partners can rate and review completed delivery experiences.
@@ -115,7 +115,7 @@ gate2hostel_modern/
 
 ### Prerequisites
 - [Node.js](https://nodejs.org/) (20.19+ on the 20.x line, or 22.12+)
-- [MongoDB](https://www.mongodb.com/) (running locally on port 27017 or a MongoDB Atlas URI)
+- [MongoDB](https://www.mongodb.com/) (replica set or sharded cluster for wallet writes, including a single-node replica set for local development). The API returns `503` for wallet writes against a standalone server.
 - [Git](https://git-scm.com/)
 
 ---
@@ -241,6 +241,12 @@ cd frontend && npm run lint
 
 # Run frontend build
 cd frontend && npm run build
+```
+
+Run backend regression tests from the repository root against a loopback replica set. The tests create and remove uniquely named databases.
+
+```bash
+GATE2HOSTEL_TEST_MONGO_URI='mongodb://127.0.0.1:27017/?replicaSet=rs0' node --test backend/tests/*.test.js
 ```
 
 ---
