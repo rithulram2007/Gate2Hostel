@@ -1,5 +1,5 @@
 import User from '../models/User.js';
-import Order from '../models/Order.js';
+import Order, { DELIVERED_STATUSES } from '../models/Order.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 
@@ -22,7 +22,7 @@ export const getAnalytics = async (req, res, next) => {
       User.countDocuments(),
       User.countDocuments({ isVerifiedPartner: true }),
       Order.countDocuments(),
-      Order.countDocuments({ status: 'completed' }),
+      Order.countDocuments({ status: { $in: DELIVERED_STATUSES } }),
       Order.countDocuments({ status: 'cancelled' }),
       Order.countDocuments({ status: 'pending' }),
       Transaction.aggregate([

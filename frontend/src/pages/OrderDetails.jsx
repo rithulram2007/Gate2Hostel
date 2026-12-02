@@ -51,6 +51,7 @@ export const OrderDetails = () => {
   const [submittingAction, setSubmittingAction] = useState(false);
   const [otpInput, setOtpInput] = useState('');
   const [copiedOtp, setCopiedOtp] = useState(false);
+  const [expiredOtpAt, setExpiredOtpAt] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
@@ -65,6 +66,15 @@ export const OrderDetails = () => {
   const socketRef = useRef(null);
   const chatBottomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
+  const otpExpiresAt = order?.otpExpiresAt;
+
+  useEffect(() => {
+    if (!otpExpiresAt) return;
+    const remaining = Date.parse(otpExpiresAt) - Date.now();
+    if (remaining <= 0) return;
+    const timer = setTimeout(() => setExpiredOtpAt(otpExpiresAt), remaining);
+    return () => clearTimeout(timer);
+  }, [otpExpiresAt]);
 
   // Helper: Scroll chat to bottom
   const scrollToBottom = (smooth = true) => {
@@ -75,7 +85,7 @@ export const OrderDetails = () => {
 
   // Check if current user has already reviewed the other party for this order
   const fetchOrderReview = useCallback(async (currentOrder) => {
-    if (!currentOrder || currentOrder.status !== 'completed' || !user) {
+    if (!currentOrder || currentOrder.status !== 'delivered' || !user) {
       setExistingReview(null);
       return;
     }
@@ -114,7 +124,7 @@ export const OrderDetails = () => {
       setOrder(response.data.order);
       setNotFound(false);
       setUnauthorized(false);
-      if (response.data.order?.status === 'completed') {
+      if (response.data.order?.status === 'delivered') {
         fetchOrderReview(response.data.order);
       } else {
         setExistingReview(null);
@@ -193,15 +203,15 @@ export const OrderDetails = () => {
     });
 
     // Order status changes
-    socketRef.current.on('order_status_change', ({ orderId: changedOrderId, status }) => {
+    socketRef.current.on('order_status_change', ({ orderId: changedOrderId }) => {
       if (changedOrderId === orderId) {
         fetchOrder();
         fetchMessages();
       }
     });
 
-    socketRef.current.on('order_cancelled', ({ orderId: cancelledId }) => {
-      if (cancelledId === orderId) {
+    socketRef.current.on('order_otp_renewed', ({ orderId: renewedOrderId }) => {
+      if (renewedOrderId === orderId) {
         fetchOrder();
       }
     });
@@ -215,7 +225,7 @@ export const OrderDetails = () => {
         socketRef.current.off('user_typing');
         socketRef.current.off('user_stopped_typing');
         socketRef.current.off('order_status_change');
-        socketRef.current.off('order_cancelled');
+        socketRef.current.off('order_otp_renewed');
         socketRef.current.disconnect();
       }
     };
@@ -289,6 +299,24 @@ export const OrderDetails = () => {
       socketRef.current?.emit('join_room', orderId);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Failed to accept order');
+      if (err.response?.status === 409) await fetchOrder();
+    } finally {
+      setSubmittingAction(false);
+    }
+  };
+
+  const handleDeliveryCodeAction = async (action) => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    setCopiedOtp(false);
+    setSubmittingAction(true);
+    try {
+      const { data } = await axiosPrivate.put(`/orders/${orderId}/${action}`);
+      setSuccessMsg(data.message);
+      await fetchOrder();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Could not update the delivery code.');
+      await fetchOrder();
     } finally {
       setSubmittingAction(false);
     }
@@ -306,7 +334,7 @@ export const OrderDetails = () => {
     setSuccessMsg('');
     setSubmittingAction(true);
     try {
-      const response = await axiosPrivate.put(`/orders/${orderId}/complete`, { otp: otpInput });
+      const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp: otpInput });
       setSuccessMsg('Delivery verified and completed! Wallet reward has been released.');
       
       // Update partner wallet balance locally
@@ -321,6 +349,7 @@ export const OrderDetails = () => {
       await fetchOrder();
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'OTP verification failed. Please re-check the code.');
+      await fetchOrder();
     } finally {
       setSubmittingAction(false);
     }
@@ -420,6 +449,8 @@ export const OrderDetails = () => {
   const isAssignedPartner = order.partner && order.partner._id === user?._id;
   const isParticipant = isOwner || isAssignedPartner;
   const canChat = isParticipant && order.status !== 'pending';
+  const otpExpired = !otpExpiresAt || expiredOtpAt === otpExpiresAt || Date.parse(otpExpiresAt) <= Date.now();
+  const otpLocked = order.otpAttempts >= 5;
   const targetUser = isOwner ? order.partner : order.student;
   const targetRoleLabel = isOwner ? 'Delivery Partner' : 'Requester';
 
@@ -427,21 +458,11 @@ export const OrderDetails = () => {
   const statusSteps = [
     { key: 'pending', label: 'Pending', desc: 'Request open on campus feed' },
     { key: 'accepted', label: 'Accepted', desc: 'Partner on the way' },
-    { key: 'delivered_to_hostel', label: 'Hostel Gate', desc: 'Arrived at delivery point' },
-    { key: 'completed', label: 'Completed', desc: 'Verified with secure OTP' }
+    { key: 'picked_up', label: 'Picked Up', desc: 'Item collected and delivery code active' },
+    { key: 'delivered', label: 'Delivered', desc: 'Verified with secure OTP' }
   ];
 
-  const getStepIndex = (status) => {
-    switch (status) {
-      case 'pending': return 0;
-      case 'accepted': return 1;
-      case 'delivered_to_hostel': return 2;
-      case 'completed': return 3;
-      default: return -1;
-    }
-  };
-
-  const currentStep = getStepIndex(order.status);
+  const currentStep = statusSteps.findIndex((step) => step.key === order.status);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans flex flex-col">
@@ -518,11 +539,11 @@ export const OrderDetails = () => {
               </span>
               <span
                 className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${
-                  order.status === 'completed'
+                  order.status === 'delivered'
                     ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-400'
                     : order.status === 'accepted'
                     ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/50 dark:text-purple-400'
-                    : order.status === 'delivered_to_hostel'
+                    : order.status === 'picked_up'
                     ? 'bg-teal-100 text-teal-800 dark:bg-teal-950/50 dark:text-teal-400'
                     : order.status === 'cancelled'
                     ? 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-400'
@@ -792,7 +813,11 @@ export const OrderDetails = () => {
               </h3>
 
               {/* Student Owner View: OTP Code Box */}
-              {isOwner && order.status !== 'pending' && order.status !== 'cancelled' && (
+              {isOwner && order.status === 'accepted' && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">Your delivery code will appear after the partner confirms pickup.</p>
+              )}
+
+              {isOwner && order.status === 'picked_up' && (
                 <div className="p-5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-200/60 dark:border-indigo-900/40 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest flex items-center gap-1.5">
@@ -801,26 +826,55 @@ export const OrderDetails = () => {
                     <span className="text-[10px] text-slate-400">Keep confidential</span>
                   </div>
 
-                  <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-4 py-3 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
-                    <span className="font-mono text-2xl font-black text-indigo-700 dark:text-indigo-300 tracking-widest select-all">
-                      {order.otp || '••••••'}
-                    </span>
+                  {otpExpired ? (
                     <button
                       type="button"
-                      onClick={() => handleCopyOtp(order.otp)}
-                      className="px-3 py-1.5 bg-indigo-100 dark:bg-indigo-900/60 hover:bg-indigo-200 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1"
+                      disabled={submittingAction}
+                      onClick={() => handleDeliveryCodeAction('otp/renew')}
+                      className="px-3 py-2 bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold disabled:opacity-50"
                     >
-                      {copiedOtp ? <><FiCheck /> Copied</> : <><FiCopy /> Copy</>}
+                      Renew Delivery Code
                     </button>
-                  </div>
+                  ) : otpLocked ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">The code is locked. You can renew it after it expires.</p>
+                  ) : (
+                    <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-4 py-3 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
+                      <span className="font-mono text-2xl font-black text-indigo-700 dark:text-indigo-300 tracking-widest select-all">
+                        {order.otp || '••••••'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyOtp(order.otp)}
+                        className="px-3 py-1.5 bg-indigo-100 dark:bg-indigo-900/60 hover:bg-indigo-200 text-indigo-700 dark:text-indigo-300 rounded-lg text-xs font-bold transition-all flex items-center gap-1"
+                      >
+                        {copiedOtp ? <><FiCheck /> Copied</> : <><FiCopy /> Copy</>}
+                      </button>
+                    </div>
+                  )}
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                     Share this 6-digit code with your delivery partner <span className="font-bold text-slate-700 dark:text-slate-300">ONLY after</span> you receive and verify your item at the hostel.
                   </p>
                 </div>
               )}
 
+              {isAssignedPartner && order.status === 'accepted' && (
+                <button
+                  type="button"
+                  disabled={submittingAction}
+                  onClick={() => handleDeliveryCodeAction('pickup')}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/50 text-white font-bold rounded-xl text-xs"
+                >
+                  Confirm Pickup
+                </button>
+              )}
+
               {/* Partner View: OTP Verification Form */}
-              {isAssignedPartner && (order.status === 'accepted' || order.status === 'delivered_to_hostel') && (
+              {isAssignedPartner && order.status === 'picked_up' && (otpExpired || otpLocked) && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {otpExpired ? 'The delivery code has expired. Ask the requester to renew it.' : 'The delivery code is locked until it expires.'}
+                </p>
+              )}
+              {isAssignedPartner && order.status === 'picked_up' && !otpExpired && !otpLocked && (
                 <form onSubmit={handleCompleteOrder} className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800/60 space-y-3">
                   <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest">
                     Enter Verification OTP from Student
@@ -828,6 +882,7 @@ export const OrderDetails = () => {
                   <div className="flex gap-2">
                     <input
                       type="text"
+                      inputMode="numeric"
                       maxLength={6}
                       required
                       placeholder="6-digit OTP"
@@ -840,7 +895,7 @@ export const OrderDetails = () => {
                       disabled={submittingAction}
                       className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-600/50 text-white font-bold rounded-xl text-xs shadow-md transition-all flex-shrink-0"
                     >
-                      {submittingAction ? 'Verifying...' : 'Verify & Complete'}
+                      {submittingAction ? 'Verifying...' : 'Verify & Deliver'}
                     </button>
                   </div>
                   <p className="text-[10px] text-slate-400">
@@ -881,7 +936,7 @@ export const OrderDetails = () => {
                 </div>
               )}
 
-              {order.status === 'completed' && (
+              {order.status === 'delivered' && (
                 <div className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-900/30 flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-xs">
                   <FiCheckCircle className="text-lg flex-shrink-0" />
                   <span>This order is verified and completed. Thank you for using Gate2Hostel!</span>
@@ -890,7 +945,7 @@ export const OrderDetails = () => {
             </div>
 
             {/* Ratings & Reviews Section (Completed Orders Only) */}
-            {order.status === 'completed' && isParticipant && targetUser && (
+            {order.status === 'delivered' && isParticipant && targetUser && (
               <div className="space-y-4">
                 {reviewSuccess && (
                   <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-650 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-xs">
@@ -1012,12 +1067,12 @@ export const OrderDetails = () => {
                     placeholder="Type a message to coordinate..."
                     value={messageText}
                     onChange={handleInputChange}
-                    disabled={sendingMessage || order.status === 'cancelled' || order.status === 'completed'}
+                    disabled={sendingMessage || order.status === 'cancelled' || order.status === 'delivered'}
                     className="flex-grow px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
                   <button
                     type="submit"
-                    disabled={!messageText.trim() || sendingMessage || order.status === 'cancelled' || order.status === 'completed'}
+                    disabled={!messageText.trim() || sendingMessage || order.status === 'cancelled' || order.status === 'delivered'}
                     className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/40 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center justify-center flex-shrink-0"
                   >
                     <FiSend />

@@ -1,5 +1,14 @@
 import mongoose from 'mongoose';
 
+export const PICKED_UP_STATUSES = ['picked_up', 'delivered_to_hostel'];
+export const DELIVERED_STATUSES = ['delivered', 'completed'];
+
+export const normalizeOrderStatus = (status) => {
+  if (status === 'delivered_to_hostel') return 'picked_up';
+  if (status === 'completed') return 'delivered';
+  return status;
+};
+
 const OrderSchema = new mongoose.Schema({
   student: {
     type: mongoose.Schema.Types.ObjectId,
@@ -49,22 +58,18 @@ const OrderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['pending', 'accepted', 'delivered_to_hostel', 'completed', 'cancelled'],
+    enum: ['pending', 'accepted', 'picked_up', 'delivered', 'cancelled', 'delivered_to_hostel', 'completed'],
     default: 'pending'
   },
   otp: {
     type: String,
-    required: true,
-    select: false // Never exposed in queries by default
+    select: false
   },
   otpAttempts: {
     type: Number,
     default: 0
   },
-  otpSentAt: {
-    type: Date,
-    default: Date.now
-  },
+  otpSentAt: Date,
   createdAt: {
     type: Date,
     default: Date.now
@@ -72,6 +77,13 @@ const OrderSchema = new mongoose.Schema({
   updatedAt: {
     type: Date,
     default: Date.now
+  }
+});
+
+OrderSchema.set('toJSON', {
+  transform(_order, json) {
+    json.status = normalizeOrderStatus(json.status);
+    delete json.otp;
   }
 });
 

@@ -26,11 +26,11 @@ A modern, secure, full-stack peer-to-peer campus delivery platform designed for 
 ### 1. Peer-to-Peer Order Lifecycle
 - **Order Creation:** Students create delivery requests specifying category, pickup gate, drop hostel/room, instructions, and delivery reward.
 - **Partner Feed:** Delivery partners can browse available requests filtered by category, search terms, and reward amounts.
-- **Workflow State Machine:** Orders transition securely through `pending` → `accepted` → `picked_up` → `delivered` (or `cancelled`).
-- **Secure 6-Digit Delivery OTP:** The delivery OTP is generated upon partner pickup, hidden from public discovery feeds, and validated on delivery with rate-limited attempts.
+- **Order lifecycle:** `pending` → `accepted` → `picked_up` → `delivered`. Before pickup, the requester can cancel for a refund or the assigned partner can release the order back to discovery.
+- **Delivery OTP:** Pickup activates a six-digit code for 30 minutes. Only the requester can view or renew it. Renewal is available after expiry, and five wrong attempts lock the current code.
 
 ### 2. Real-Time Tracking & Chat
-- **Live State Updates:** Socket.IO events broadcast order status updates (`order:created`, `order:accepted`, `order:picked_up`, `order:delivered`, `order:cancelled`) in real time.
+- **Live State Updates:** Socket.IO publishes participant updates through `order_status_change` and `order_otp_renewed`, with discovery updates through `order_created`, `order_feed_changed`, and `order_cancelled`. Events carry no delivery codes.
 - **In-App Messaging:** Direct messaging between the requester and assigned delivery partner.
 - **Real-Time Notifications:** Instant alerts for order updates, assignments, and deliveries.
 
@@ -200,11 +200,12 @@ npm run dev
 | **Orders** | | | |
 | `GET` | `/api/orders` | Public / Auth | Paginated orders with search, filter, and sorting |
 | `POST` | `/api/orders` | Student | Create a new delivery request |
-| `GET` | `/api/orders/:id` | Authenticated | Fetch order details (OTP hidden for unassigned) |
-| `PATCH` | `/api/orders/:id/accept` | Partner | Accept an open delivery order |
-| `PATCH` | `/api/orders/:id/pickup` | Partner | Mark order as picked up |
-| `PATCH` | `/api/orders/:id/deliver` | Partner | Complete delivery using the 6-digit OTP |
-| `PATCH` | `/api/orders/:id/cancel` | Student/Admin | Cancel an order |
+| `GET` | `/api/orders/:id` | Authenticated | Fetch order details and show the active OTP to the requester |
+| `PUT` | `/api/orders/:id/accept` | Signed-in user other than the requester | Claim an open order |
+| `PUT` | `/api/orders/:id/pickup` | Assigned partner | Confirm pickup and activate the OTP |
+| `PUT` | `/api/orders/:id/otp/renew` | Requester | Replace an expired code on a picked-up order |
+| `PUT` | `/api/orders/:id/deliver` | Assigned partner | Confirm delivery with the OTP. `/complete` remains an alias. |
+| `PUT` | `/api/orders/:id/cancel` | Requester or assigned partner | Cancel or release an order before pickup |
 | **Profile & Wallet** | | | |
 | `GET` | `/api/profile` | Authenticated | Retrieve user profile & wallet balance |
 | `GET` | `/api/transactions` | Authenticated | Retrieve wallet transaction ledger |
@@ -219,7 +220,7 @@ npm run dev
 
 Gate2Hostel incorporates multi-layered defensive security practices:
 
-- **Delivery OTP Confidentiality:** The 6-digit delivery verification OTP is marked with `select: false` in Mongoose and filtered via `.select('-otp')` so it is never exposed in public order listings or network responses.
+- **Delivery OTP Confidentiality:** The code is excluded from ordinary MongoDB reads, discovery responses, partner responses, and socket events. Requester-only responses can show a valid, unlocked code.
 - **Strict Query Sanitization:** Regex searches escape user input and enforce a 100-character boundary to eliminate Regular Expression Denial of Service (ReDoS).
 - **Sort Whitelist:** Database sorting is restricted to explicit allowed tokens (`newest`, `oldest`, `reward_desc`, `reward_asc`), preventing injection.
 - **Tiered Rate Limiting:** Dedicated rate limiters on authentication, order creation, wallet transfers, and public endpoints.

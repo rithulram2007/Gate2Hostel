@@ -5,12 +5,14 @@ import {
   getOrders,
   getOrderById,
   acceptOrder,
+  pickupOrder,
+  renewOrderOtp,
   completeOrder,
   cancelOrder,
   getUserOrderHistory
 } from '../controllers/orderController.js';
 import { protect } from '../middlewares/authMiddleware.js';
-import { otpLimiter } from '../middlewares/rateLimiters.js';
+import { otpLimiter, otpRenewalLimiter } from '../middlewares/rateLimiters.js';
 
 const router = express.Router();
 
@@ -38,6 +40,9 @@ router.route('/:id')
   .get(protect, getOrderById);
 
 router.put('/:id/accept', protect, acceptOrder);
+router.put('/:id/pickup', protect, pickupOrder);
+router.put('/:id/otp/renew', protect, otpRenewalLimiter, renewOrderOtp);
+router.put('/:id/deliver', protect, otpLimiter, completeOrder);
 router.put('/:id/complete', protect, otpLimiter, completeOrder);
 router.put('/:id/cancel', protect, cancelOrder);
 

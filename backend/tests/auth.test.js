@@ -1,83 +1,12 @@
 ﻿import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
-import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import jwt from 'jsonwebtoken';
-import mongoose from 'mongoose';
 import { clearRefreshTokenCookie, sendRefreshTokenCookie } from '../utils/jwt.js';
 
-const mongoUri = 'mongodb://127.0.0.1:27017/gate2hostel_auth_test_' + randomUUID().replaceAll('-', '');
-const accessSecret = randomUUID();
-
-async function freePort() {
-  const reservation = createServer();
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-  const { port } = reservation.address();
-  await new Promise((resolve) => reservation.close(resolve));
-  return port;
-}
+import { createTestApi } from './helpers/testApi.js';
 
 test('auth keeps the same user ID through login, order permissions, refresh and logout', { timeout: 25000 }, async (t) => {
-  const database = await mongoose.createConnection(mongoUri, { serverSelectionTimeoutMS: 3000 }).asPromise();
-  let child;
-  t.after(async () => {
-    if (child?.pid && child.exitCode === null && child.signalCode === null) {
-      const closed = once(child, 'close');
-      child.kill();
-      await closed;
-    }
-    try {
-      await database.dropDatabase();
-    } finally {
-      await database.close();
-    }
-  });
-
-  const port = await freePort();
-  child = spawn(process.execPath, ['server.js'], {
-    cwd: new URL('../', import.meta.url),
-    env: {
-      ...process.env,
-      PORT: String(port),
-      MONGO_URI: mongoUri,
-      NODE_ENV: 'test',
-      ALLOW_TEST_MOCKS: 'true',
-      JWT_ACCESS_SECRET: accessSecret,
-      JWT_REFRESH_SECRET: randomUUID()
-    },
-    stdio: 'ignore'
-  });
-
-  async function request(path, { method = 'GET', body, token, cookie } = {}) {
-    const response = await fetch(`http://127.0.0.1:${port}/api${path}`, {
-      method,
-      headers: {
-        ...(body && { 'Content-Type': 'application/json' }),
-        ...(token && { Authorization: `Bearer ${token}` }),
-        ...(cookie && { Cookie: cookie })
-      },
-      body: body && JSON.stringify(body),
-      signal: AbortSignal.timeout(3000)
-    });
-    return {
-      status: response.status,
-      cookie: response.headers.get('set-cookie'),
-      body: await response.json()
-    };
-  }
-
-  let health;
-  for (let attempt = 0; attempt < 60; attempt++) {
-    health = await request('/health').catch(() => null);
-    if (health?.status === 200 || child.exitCode !== null) break;
-    await delay(100);
-  }
-  assert.equal(health?.status, 200, 'local test API should start');
-
+  const { request, accessSecret } = await createTestApi(t);
   const post = (path, body, options) => request(path, { method: 'POST', body, ...options });
   const register = (name) => post('/auth/register', {
     name, email: `${name}@vitstudent.ac.in`, password: 'test-password-only'
@@ -122,7 +51,7 @@ test('auth keeps the same user ID through login, order permissions, refresh and 
   assert.equal(deliveries.body.orders[0].partner._id, partnerId);
   const ownerOrder = await request(`/orders/${orderId}`, studentAuth);
   const partnerOrder = await request(`/orders/${orderId}`, partnerAuth);
-  assert.match(ownerOrder.body.order.otp, /^\d{6}$/);
+  assert.equal(ownerOrder.body.order.otp, undefined);
   assert.equal(partnerOrder.body.order.otp, undefined);
   assert.equal((await post(`/chat/${orderId}`, { content: 'At the gate' }, partnerAuth)).status, 201);
   assert.equal((await request(`/chat/${orderId}`, studentAuth)).body.messages.length, 1);

@@ -1,5 +1,5 @@
 import Review from '../models/Review.js';
-import Order from '../models/Order.js';
+import Order, { DELIVERED_STATUSES } from '../models/Order.js';
 import User from '../models/User.js';
 import ApiError from '../utils/apiError.js';
 
@@ -24,7 +24,7 @@ export const createReview = async (req, res, next) => {
       return next(new ApiError('Order not found', 404));
     }
 
-    if (order.status !== 'completed') {
+    if (!DELIVERED_STATUSES.includes(order.status)) {
       return next(new ApiError('Reviews can only be submitted for completed orders', 400));
     }
 

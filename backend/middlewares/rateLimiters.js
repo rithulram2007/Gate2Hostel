@@ -36,3 +36,12 @@ export const otpLimiter = rateLimit({
     message: 'Too many OTP verification attempts, please try again after 15 minutes'
   }
 });
+
+export const otpRenewalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: (req) => req.user.id,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many delivery code renewal requests. Try again in 15 minutes.' }
+});

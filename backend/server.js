@@ -149,6 +149,7 @@ io.on('connection', (socket) => {
 
   // Track authenticated users
   if (socket.userId) {
+    socket.join(`user:${socket.userId}`);
     onlineUsers.set(socket.userId, socket.id);
     io.emit('online_count', onlineUsers.size);
   }

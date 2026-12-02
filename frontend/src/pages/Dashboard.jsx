@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../contexts/ThemeContext';
@@ -7,7 +7,6 @@ import { io } from 'socket.io-client';
 import CreateOrderModal from '../components/orders/CreateOrderModal';
 import OrderDiscoveryToolbar from '../components/orders/OrderDiscoveryToolbar';
 import TransactionHistory from '../components/wallet/TransactionHistory';
-import { matchesHostel } from '../utils/hostelUtils';
 import { 
   FiPlus, FiLogOut, FiSun, FiMoon, FiBriefcase, FiUser, 
   FiMapPin, FiClock, FiActivity, FiDollarSign, FiAward, 
@@ -22,7 +21,7 @@ export const Dashboard = () => {
   const { user, logout, updateUserInfo, accessToken } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const axiosPrivate = useAxiosPrivate();
-  const socketRef = useRef(null);
+  const liveFeedRefresh = useRef(null);
 
   // States
   const [activeTab, setActiveTab] = useState('student'); // 'student' | 'partner'
@@ -56,7 +55,7 @@ export const Dashboard = () => {
   }, [searchQuery]);
 
   // Fetch public feed (pending orders) with backend pagination, sorting & filters
-  const fetchPublicOrders = async (targetPage = publicPage) => {
+  const fetchPublicOrders = useCallback(async (targetPage = publicPage) => {
     setLoadingPublicOrders(true);
     try {
       const params = new URLSearchParams();
@@ -90,74 +89,63 @@ export const Dashboard = () => {
     } finally {
       setLoadingPublicOrders(false);
     }
-  };
+  }, [axiosPrivate, publicPage, sortBy, selectedCategory, selectedHostel, debouncedSearch]);
 
   // Refetch public orders whenever pagination, filters, or debounced search change
   useEffect(() => {
-    fetchPublicOrders(publicPage);
-  }, [publicPage, sortBy, selectedCategory, selectedHostel, debouncedSearch]);
+    fetchPublicOrders();
+  }, [fetchPublicOrders]);
+
+  useEffect(() => {
+    liveFeedRefresh.current = fetchPublicOrders;
+  }, [fetchPublicOrders]);
 
   // Fetch personal order history (placed & accepted)
-  const fetchPersonalHistory = async () => {
+  const fetchPersonalHistory = useCallback(async () => {
     try {
       const response = await axiosPrivate.get('/orders/history');
       setHistoryOrders(response.data.orders);
     } catch (error) {
       console.error('Error fetching order history:', error);
     }
-  };
+  }, [axiosPrivate]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const nextExpiry = historyOrders.reduce((earliest, order) => {
+      const expiry = Date.parse(order.otpExpiresAt);
+      return expiry > now ? Math.min(earliest, expiry) : earliest;
+    }, Infinity);
+    if (!Number.isFinite(nextExpiry)) return;
+    const timer = setTimeout(fetchPersonalHistory, nextExpiry - now);
+    return () => clearTimeout(timer);
+  }, [historyOrders, fetchPersonalHistory]);
 
   // Initialize and WebSockets Setup
   useEffect(() => {
     fetchPersonalHistory();
 
     // Establish WebSocket Connection with authentication token
-    if (accessToken) {
-      socketRef.current = io(API_SOCKET_URL, {
-        withCredentials: true,
-        auth: { token: accessToken }
-      });
-    }
-
-    socketRef.current.on('connect', () => {
+    if (!accessToken) return;
+    const socket = io(API_SOCKET_URL, {
+      withCredentials: true,
+      auth: { token: accessToken }
+    });
+    socket.on('connect', () => {
       console.log('Socket.IO connected to dashboard');
     });
 
     // Listen for live order feeds
-    socketRef.current.on('order_created', (newOrder) => {
-      if (!newOrder) return;
-      fetchPublicOrders(publicPage);
-    });
-
-    socketRef.current.on('order_cancelled', ({ orderId }) => {
-      if (!orderId) return;
-      fetchPublicOrders(publicPage);
-      fetchPersonalHistory();
-    });
-
-    socketRef.current.on('order_status_change', ({ orderId, status }) => {
-      // If status changed, refresh safely
-      fetchPublicOrders(publicPage);
-      fetchPersonalHistory();
-    });
+    socket.on('order_created', () => liveFeedRefresh.current?.());
+    socket.on('order_feed_changed', () => liveFeedRefresh.current?.());
+    socket.on('order_cancelled', () => liveFeedRefresh.current?.());
+    socket.on('order_status_change', fetchPersonalHistory);
+    socket.on('order_otp_renewed', fetchPersonalHistory);
 
     return () => {
-      if (socketRef.current) {
-        socketRef.current.disconnect();
-      }
+      socket.disconnect();
     };
-  }, [accessToken]);
-
-  // Watch room additions for active ongoing orders
-  useEffect(() => {
-    if (socketRef.current && historyOrders.length > 0) {
-      historyOrders.forEach((ord) => {
-        if (ord.status === 'accepted' || ord.status === 'delivered_to_hostel') {
-          socketRef.current.emit('join_room', ord._id);
-        }
-      });
-    }
-  }, [historyOrders]);
+  }, [accessToken, fetchPersonalHistory]);
 
   // Create Order handler
   const handleCreateOrder = async (formData) => {
@@ -196,6 +184,18 @@ export const Dashboard = () => {
     }
   };
 
+  const handlePickupOrder = async (orderId) => {
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      await axiosPrivate.put(`/orders/${orderId}/pickup`);
+      setSuccessMsg('Pickup confirmed. The requester has the delivery code.');
+      fetchPersonalHistory();
+    } catch (err) {
+      setErrorMsg(err.response?.data?.message || 'Could not confirm pickup.');
+    }
+  };
+
   // Complete Order with OTP handler
   const handleCompleteOrder = async (orderId) => {
     setErrorMsg('');
@@ -207,7 +207,7 @@ export const Dashboard = () => {
     }
 
     try {
-      const response = await axiosPrivate.put(`/orders/${orderId}/complete`, { otp });
+      const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp });
       setSuccessMsg('Verification successful! Wallet reward released.');
       
       // Update wallet balance locally
@@ -300,9 +300,10 @@ export const Dashboard = () => {
   };
 
   // Filter personal active runs vs completed histories
-  const activePlaced = historyOrders.filter((o) => o.student._id === user._id && o.status !== 'completed' && o.status !== 'cancelled');
-  const activeAccepted = historyOrders.filter((o) => o.partner && o.partner._id === user._id && o.status !== 'completed' && o.status !== 'cancelled');
-  const pastOrders = historyOrders.filter((o) => o.status === 'completed' || o.status === 'cancelled');
+  const pastOrders = historyOrders.filter((o) => ['delivered', 'cancelled'].includes(o.status));
+  const activeOrders = historyOrders.filter((o) => !['delivered', 'cancelled'].includes(o.status));
+  const activePlaced = activeOrders.filter((o) => o.student?._id === user._id);
+  const activeAccepted = activeOrders.filter((o) => o.partner?._id === user._id);
 
   // Category counts computed from raw pending orders
   const categoryCounts = useMemo(() => {
@@ -635,16 +636,20 @@ export const Dashboard = () => {
                             <span className={`px-2 py-0.5 rounded-md font-bold uppercase text-[9px] ${
                               ord.status === 'accepted' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-450' : 'bg-blue-100 text-blue-750'
                             }`}>
-                              {ord.status}
+                              {ord.status.replace('_', ' ')}
                             </span>
                           </div>
 
-                          {ord.status === 'accepted' && (
+                          {ord.status === 'picked_up' && (
                             <div className="p-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-100/50 dark:border-indigo-900/30 text-xs">
                               <p className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest mb-1">Verification Code</p>
                               <div className="flex items-center justify-between">
-                                <span className="font-mono text-base font-bold text-indigo-700 dark:text-indigo-300 select-all tracking-widest">{ord.otp}</span>
-                                <span className="text-[9px] text-slate-400">Share this code with partner upon delivery</span>
+                                {ord.otp && Date.parse(ord.otpExpiresAt) > Date.now() ? (
+                                  <>
+                                    <span className="font-mono text-base font-bold text-indigo-700 dark:text-indigo-300 select-all tracking-widest">{ord.otp}</span>
+                                    <span className="text-[9px] text-slate-400">Share this code upon delivery</span>
+                                  </>
+                                ) : <span>Open the order to check or renew the code.</span>}
                               </div>
                             </div>
                           )}
@@ -656,13 +661,15 @@ export const Dashboard = () => {
                             <FiEye /> View Order & Chat
                           </Link>
 
-                          <button
-                            type="button"
-                            onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, true)}
-                            className="w-full py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
-                          >
-                            <FiXCircle /> Cancel Request
-                          </button>
+                          {ord.status !== 'picked_up' && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, true)}
+                              className="w-full py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
+                            >
+                              <FiXCircle /> Cancel Request
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -738,25 +745,44 @@ export const Dashboard = () => {
 
                             {/* Verification OTP console */}
                             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                              <label className="block text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-widest">
-                                Enter Student's Verification OTP
-                              </label>
-                              <div className="flex gap-2">
-                                <input
-                                  type="text"
-                                  placeholder="6-digit OTP"
-                                  value={otpInputs[ord._id] || ''}
-                                  onChange={(e) => setOtpInputs({ ...otpInputs, [ord._id]: e.target.value })}
-                                  className="flex-grow px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-750 rounded-xl text-xs font-mono tracking-widest focus:outline-none"
-                                />
+                              {ord.status === 'accepted' && (
                                 <button
                                   type="button"
-                                  onClick={() => handleCompleteOrder(ord._id)}
-                                  className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors"
+                                  onClick={() => handlePickupOrder(ord._id)}
+                                  className="w-full px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs transition-colors"
                                 >
-                                  Verify
+                                  Confirm Pickup
                                 </button>
-                              </div>
+                              )}
+                              {ord.status === 'picked_up' && (
+                                Date.parse(ord.otpExpiresAt) <= Date.now() || ord.otpAttempts >= 5 ? (
+                                  <p className="text-xs text-slate-500">Check the order for the delivery code status.</p>
+                                ) : (
+                                  <>
+                                    <label className="block text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-widest">
+                                      Enter Student's Verification OTP
+                                    </label>
+                                    <div className="flex gap-2">
+                                      <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        maxLength={6}
+                                        placeholder="6-digit OTP"
+                                        value={otpInputs[ord._id] || ''}
+                                        onChange={(e) => setOtpInputs({ ...otpInputs, [ord._id]: e.target.value })}
+                                        className="flex-grow px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-750 rounded-xl text-xs font-mono tracking-widest focus:outline-none"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCompleteOrder(ord._id)}
+                                        className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors"
+                                      >
+                                        Verify
+                                      </button>
+                                    </div>
+                                  </>
+                                )
+                              )}
 
                               <Link
                                 to={`/order/${ord._id}`}
@@ -765,13 +791,15 @@ export const Dashboard = () => {
                                 <FiEye /> View Order & Chat
                               </Link>
 
-                              <button
-                                type="button"
-                                onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, false)}
-                                className="w-full py-1 bg-red-50 hover:bg-red-100 dark:bg-red-950/10 text-red-650 hover:text-red-500 rounded-lg text-[10px] font-bold transition-all"
-                              >
-                                Cancel Delivery Run
-                              </button>
+                              {ord.status === 'accepted' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCancelOrder(ord._id, ord.rewardAmount, false)}
+                                  className="w-full py-1 bg-red-50 hover:bg-red-100 dark:bg-red-950/10 text-red-650 hover:text-red-500 rounded-lg text-[10px] font-bold transition-all"
+                                >
+                                  Cancel Delivery Run
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -973,7 +1001,7 @@ export const Dashboard = () => {
                         <td className="py-3 font-bold text-slate-700 dark:text-slate-350">₹{ord.rewardAmount}</td>
                         <td className="py-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                            ord.status === 'completed' 
+                            ord.status === 'delivered'
                               ? 'bg-emerald-50 text-emerald-705 dark:bg-emerald-950/30 dark:text-emerald-400' 
                               : 'bg-red-50 text-red-650 dark:bg-red-950/30 dark:text-red-400'
                           }`}>

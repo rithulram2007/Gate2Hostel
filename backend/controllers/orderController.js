@@ -1,13 +1,59 @@
 import crypto from 'crypto';
-import Order from '../models/Order.js';
+import Order, { DELIVERED_STATUSES, PICKED_UP_STATUSES, normalizeOrderStatus } from '../models/Order.js';
 import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import cloudinary from 'cloudinary';
 
-// Helper to generate cryptographically secure 6-digit OTP
-const generateOTP = () => {
-  return crypto.randomInt(100000, 1000000).toString();
+const OTP_LIFETIME = 30 * 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+const otpIssuedAt = { $ifNull: ['$otpSentAt', '$createdAt'] };
+const otpExpiry = { $add: [otpIssuedAt, OTP_LIFETIME] };
+const validOtp = {
+  $and: [
+    { $gt: [otpExpiry, '$$NOW'] },
+    { $lt: [{ $ifNull: ['$otpAttempts', 0] }, MAX_OTP_ATTEMPTS] }
+  ]
+};
+
+const newOtp = (previous) => {
+  let otp;
+  do {
+    otp = crypto.randomInt(100000, 1000000).toString();
+  } while (otp === previous);
+  return { otp, otpAttempts: 0, otpSentAt: new Date() };
+};
+
+const serializeOrder = (order, { owner = false, participant = false } = {}) => {
+  const result = order.toObject ? order.toObject() : { ...order };
+  result.status = normalizeOrderStatus(result.status);
+  const isPickedUp = result.status === 'picked_up';
+  if (isPickedUp && (owner || participant)) {
+    result.otpExpiresAt = new Date(new Date(result.otpSentAt || result.createdAt).getTime() + OTP_LIFETIME);
+  } else {
+    delete result.otpAttempts;
+  }
+  if (!owner || !isPickedUp || result.otpExpiresAt <= Date.now() || result.otpAttempts >= MAX_OTP_ATTEMPTS) {
+    delete result.otp;
+  }
+  delete result.otpSentAt;
+  return result;
+};
+
+const notifyOrder = (io, order, event = 'order_status_change') => {
+  const rooms = [order.id, `user:${order.student}`];
+  if (order.partner) rooms.push(`user:${order.partner}`);
+  io.to(rooms).emit(event, { orderId: order.id, status: normalizeOrderStatus(order.status) });
+};
+
+const requireParticipant = async (orderId, field, userId, select = '') => {
+  const order = await Order.findById(orderId).select(select);
+  if (!order) throw new ApiError('Order not found', 404);
+  if (order[field]?.toString() !== userId) {
+    const role = field === 'student' ? 'requester' : 'assigned delivery partner';
+    throw new ApiError(`Only the ${role} can perform this action`, 403);
+  }
+  return order;
 };
 
 // @desc    Create new order
@@ -72,8 +118,6 @@ export const createOrder = async (req, res, next) => {
       }
     }
 
-    const otp = generateOTP();
-
     // Create Order
     createdOrder = await Order.create({
       student: req.user.id,
@@ -85,9 +129,6 @@ export const createOrder = async (req, res, next) => {
       expectedTime,
       specialInstructions: specialInstructions ? specialInstructions.trim() : '',
       attachmentImage,
-      otp,
-      otpAttempts: 0,
-      otpSentAt: new Date(),
       status: 'pending'
     });
 
@@ -141,7 +182,10 @@ export const getOrders = async (req, res, next) => {
 
     // Public discovery feed is strictly for pending orders for normal users
     if (req.user && req.user.role === 'admin' && status && typeof status === 'string') {
-      query.status = status;
+      const normalizedStatus = normalizeOrderStatus(status);
+      query.status = normalizedStatus === 'delivered' ? { $in: DELIVERED_STATUSES }
+        : normalizedStatus === 'picked_up' ? { $in: PICKED_UP_STATUSES }
+        : normalizedStatus;
     } else {
       query.status = 'pending'; // Normal users strictly discover pending requests
     }
@@ -220,7 +264,7 @@ export const getOrders = async (req, res, next) => {
         total,
         totalPages
       },
-      orders
+      orders: orders.map((order) => serializeOrder(order))
     });
   } catch (error) {
     next(error);
@@ -250,320 +294,244 @@ export const getOrderById = async (req, res, next) => {
       return next(new ApiError('Not authorized to view this order details', 403));
     }
 
-    // Clean response: Exclude OTP if caller is not the owner (Student) or Admin
-    const responseOrder = order.toObject();
-    if (!isOwner && !isAdmin) {
-      delete responseOrder.otp;
-    }
-
     res.status(200).json({
       success: true,
-      order: responseOrder
+      order: serializeOrder(order, { owner: isOwner, participant: isPartner })
     });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Accept order
-// @route   PUT /api/orders/:id/accept
-// @access  Private
+// @desc    Assign a pending order to one delivery partner
 export const acceptOrder = async (req, res, next) => {
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) {
-      return next(new ApiError('Order not found', 404));
-    }
-
-    if (order.status !== 'pending') {
-      return next(new ApiError('Order is no longer available', 400));
-    }
-
-    // Safety: Cannot accept own order
-    if (order.student.toString() === req.user.id) {
-      return next(new ApiError('You cannot accept your own delivery request', 400));
-    }
-
-    // Update order
-    order.partner = req.user.id;
-    order.status = 'accepted';
-    await order.save();
-
-    // Trigger real-time order acceptance alert
-    req.io.to(order._id.toString()).emit('order_status_change', {
-      orderId: order._id,
-      status: 'accepted',
-      partnerId: req.user.id
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Order accepted successfully',
-      order
-    });
-  } catch (error) {
-    next(error);
-  }
-};
-
-// @desc    Complete order via OTP verification
-// @route   PUT /api/orders/:id/complete
-// @access  Private
-export const completeOrder = async (req, res, next) => {
-  const { otp } = req.body;
-
-  if (!otp || (typeof otp !== 'string' && typeof otp !== 'number')) {
-    return next(new ApiError('Verification OTP is required', 400));
-  }
-
-  const cleanOtp = String(otp).trim();
-
-  try {
-    const order = await Order.findById(req.params.id).select('+otp');
-    if (!order) {
-      return next(new ApiError('Order not found', 404));
-    }
-
-    if (order.status !== 'accepted' && order.status !== 'delivered_to_hostel') {
-      return next(new ApiError('Order cannot be completed in its current state', 400));
-    }
-
-    // Verify caller is the assigned partner
-    if (!order.partner || order.partner.toString() !== req.user.id) {
-      return next(new ApiError('Only the assigned delivery partner can submit verification', 403));
-    }
-
-    // Check if OTP verification is locked due to excessive failed attempts
-    if (order.otpAttempts >= 5) {
-      return next(new ApiError('Verification locked: Maximum OTP attempts exceeded for this order', 400));
-    }
-
-    // Enforce strict 30-minute validity window
-    const OTP_EXPIRY_MS = 30 * 60 * 1000;
-    const otpAge = Date.now() - new Date(order.otpSentAt || order.createdAt).getTime();
-    if (otpAge > OTP_EXPIRY_MS) {
-      return next(new ApiError('Verification OTP has expired. Please contact support or order creator.', 400));
-    }
-
-    // Compare OTP
-    if (order.otp !== cleanOtp) {
-      order.otpAttempts = (order.otpAttempts || 0) + 1;
-      await order.save();
-      const remaining = Math.max(0, 5 - order.otpAttempts);
-      return next(new ApiError(
-        order.otpAttempts >= 5
-          ? 'Invalid verification OTP. Maximum attempts exceeded. Completion is locked.'
-          : `Invalid verification OTP. ${remaining} attempt(s) remaining.`,
-        400
-      ));
-    }
-
-    // OTP matched! Atomically transition order status
-    const completedOrder = await Order.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: ['accepted', 'delivered_to_hostel'] } },
-      { $set: { status: 'completed', otpAttempts: 0 } },
-      { new: true }
-    );
-
-    if (!completedOrder) {
-      return next(new ApiError('Order cannot be completed in its current state or was already completed', 400));
-    }
-
-    // Atomic update to Partner profile - add reward funds & update deliveries
-    const partnerUser = await User.findByIdAndUpdate(
-      req.user.id,
+    const order = await Order.findOneAndUpdate(
+      { _id: req.params.id, status: 'pending', student: { $ne: req.user.id }, partner: null },
       {
-        $inc: {
-          walletBalance: completedOrder.rewardAmount,
-          totalDeliveries: 1
-        }
+        $set: { partner: req.user.id, status: 'accepted', otpAttempts: 0, updatedAt: new Date() },
+        $unset: { otp: '', otpSentAt: '' }
       },
       { new: true }
     );
-    
-    // Recalculate partner completion rate
-    const allAccepted = await Order.countDocuments({ partner: req.user.id });
-    const allCompleted = await Order.countDocuments({ partner: req.user.id, status: 'completed' });
-    partnerUser.completionRate = Math.round((allCompleted / allAccepted) * 100) || 100;
-    
-    // Assign trusted badges if they reach high performance
-    if (partnerUser.totalDeliveries >= 10 && partnerUser.averageRating >= 4.7 && partnerUser.completionRate >= 95) {
-      partnerUser.statusBadge = 'trusted';
+    if (!order) {
+      const current = await Order.findById(req.params.id).select('student');
+      if (!current) throw new ApiError('Order not found', 404);
+      if (current.student.toString() === req.user.id) {
+        throw new ApiError('You cannot accept your own delivery request', 403);
+      }
+      throw new ApiError('Order is no longer available', 409);
     }
 
-    await partnerUser.save();
+    notifyOrder(req.io, order);
+    req.io.emit('order_feed_changed', { orderId: order.id });
+    res.status(200).json({ success: true, message: 'Order accepted successfully', order });
+  } catch (error) {
+    next(error);
+  }
+};
 
-    // Create reward transaction record for partner
+// @desc    Mark pickup and activate the requester's delivery code
+export const pickupOrder = async (req, res, next) => {
+  try {
+    const order = await requireParticipant(req.params.id, 'partner', req.user.id, '+otp');
+    if (order.status !== 'accepted') throw new ApiError('Only accepted orders can be picked up', 409);
+
+    const updated = await Order.findOneAndUpdate(
+      { _id: order._id, partner: req.user.id, status: 'accepted' },
+      { $set: { status: 'picked_up', ...newOtp(order.otp), updatedAt: new Date() } },
+      { new: true }
+    );
+    if (!updated) throw new ApiError('Order is no longer available for pickup', 409);
+
+    notifyOrder(req.io, updated);
+    res.status(200).json({
+      success: true,
+      message: 'Pickup confirmed. The requester has the delivery code.',
+      order: serializeOrder(updated, { participant: true })
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Replace an expired delivery code for the requester
+export const renewOrderOtp = async (req, res, next) => {
+  try {
+    const order = await requireParticipant(req.params.id, 'student', req.user.id, '+otp');
+    const updated = await Order.findOneAndUpdate(
+      {
+        _id: order._id,
+        student: req.user.id,
+        status: { $in: PICKED_UP_STATUSES },
+        otp: order.otp ?? null,
+        $or: [{ otp: null }, { $expr: { $lte: [otpExpiry, '$$NOW'] } }]
+      },
+      { $set: { ...newOtp(order.otp), updatedAt: new Date() } },
+      { new: true }
+    ).select('+otp');
+    if (!updated) throw new ApiError('The delivery code can only be renewed after pickup and expiry', 409);
+
+    notifyOrder(req.io, updated, 'order_otp_renewed');
+    res.status(200).json({
+      success: true,
+      message: 'A new delivery code is ready.',
+      order: serializeOrder(updated, { owner: true })
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Confirm delivery with the active requester's code
+export const completeOrder = async (req, res, next) => {
+  const otp = typeof req.body?.otp === 'string' || typeof req.body?.otp === 'number'
+    ? String(req.body.otp).trim()
+    : '';
+  if (!/^\d{6}$/.test(otp)) return next(new ApiError('Enter a six-digit delivery code', 400));
+
+  try {
+    const activeOrder = {
+      _id: req.params.id,
+      partner: req.user.id,
+      status: { $in: PICKED_UP_STATUSES },
+      $expr: validOtp
+    };
+    const deliveredOrder = await Order.findOneAndUpdate(
+      { ...activeOrder, otp },
+      {
+        $set: { status: 'delivered', otpAttempts: 0, updatedAt: new Date() },
+        $unset: { otp: '', otpSentAt: '' }
+      },
+      { new: true }
+    );
+
+    if (!deliveredOrder) {
+      const failedAttempt = await Order.findOneAndUpdate(
+        { ...activeOrder, otp: { $type: 'string', $ne: otp } },
+        [{ $set: { otpAttempts: { $add: [{ $ifNull: ['$otpAttempts', 0] }, 1] } } }],
+        { new: true }
+      );
+      if (failedAttempt) {
+        const remaining = MAX_OTP_ATTEMPTS - failedAttempt.otpAttempts;
+        throw new ApiError(remaining > 0
+          ? 'Invalid delivery code. Attempts remaining: ' + remaining + '.'
+          : 'Delivery code locked. The requester can renew it once it expires.', 400);
+      }
+
+      const order = await requireParticipant(req.params.id, 'partner', req.user.id, '+otp');
+      if (!PICKED_UP_STATUSES.includes(order.status)) {
+        throw new ApiError('Confirm pickup before verifying delivery', 409);
+      }
+      const expiresAt = new Date(order.otpSentAt || order.createdAt).getTime() + OTP_LIFETIME;
+      if (!order.otp || expiresAt <= Date.now()) {
+        throw new ApiError('Delivery code expired. Ask the requester to renew it.', 409);
+      }
+      if (order.otpAttempts >= MAX_OTP_ATTEMPTS) {
+        throw new ApiError('Delivery code locked. The requester can renew it once it expires.', 400);
+      }
+      throw new ApiError('The delivery code changed. Check with the requester and try again.', 409);
+    }
+
+    // Only the request that claimed the delivery can reach the existing payout path.
+    const partnerUser = await User.findByIdAndUpdate(
+      req.user.id,
+      { $inc: { walletBalance: deliveredOrder.rewardAmount, totalDeliveries: 1 } },
+      { new: true }
+    );
+    await updateCompletionRate(partnerUser);
+
     await Transaction.create({
       user: req.user.id,
-      amount: completedOrder.rewardAmount,
+      amount: deliveredOrder.rewardAmount,
       type: 'reward_received',
-      order: completedOrder._id,
+      order: deliveredOrder._id,
       status: 'success',
       description: 'Delivery Reward Received'
     });
 
-    // Notify student via sockets
-    req.io.to(completedOrder._id.toString()).emit('order_status_change', {
-      orderId: completedOrder._id,
-      status: 'completed'
-    });
-
+    notifyOrder(req.io, deliveredOrder);
     res.status(200).json({
       success: true,
-      message: 'Order verified and completed. Wallet payout completed.',
-      order: completedOrder
+      message: 'Order verified and delivered. Wallet payout completed.',
+      order: deliveredOrder
     });
-
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Cancel order
-// @route   PUT /api/orders/:id/cancel
-// @access  Private
+const updateCompletionRate = async (partner, emptyRate = 100) => {
+  const [assigned, delivered] = await Promise.all([
+    Order.countDocuments({ partner: partner._id }),
+    Order.countDocuments({ partner: partner._id, status: { $in: DELIVERED_STATUSES } })
+  ]);
+  partner.completionRate = assigned > 0 ? Math.round((delivered / assigned) * 100) : emptyRate;
+  if (emptyRate === 0 && partner.completionRate < 95) {
+    partner.statusBadge = 'none';
+  } else if (emptyRate === 100 && partner.totalDeliveries >= 10 && partner.averageRating >= 4.7 && partner.completionRate >= 95) {
+    partner.statusBadge = 'trusted';
+  }
+  await partner.save();
+};
+
+// @desc    Cancel or release an order before pickup
 export const cancelOrder = async (req, res, next) => {
   try {
-    const order = await Order.findById(req.params.id);
-    if (!order) {
-      return next(new ApiError('Order not found', 404));
-    }
-
+    const order = await Order.findById(req.params.id).select('student partner status');
+    if (!order) throw new ApiError('Order not found', 404);
     const isStudent = order.student.toString() === req.user.id;
-    const isPartner = order.partner && order.partner.toString() === req.user.id;
+    const isPartner = order.partner?.toString() === req.user.id;
+    if (!isStudent && !isPartner) throw new ApiError('Not authorized to cancel this order', 403);
 
-    if (!isStudent && !isPartner) {
-      return next(new ApiError('Not authorized to cancel this order', 403));
-    }
-
-    // Scenario 1: Pending order - Student cancels
-    if (order.status === 'pending') {
-      if (!isStudent) {
-        return next(new ApiError('Only the student who placed the order can cancel it', 403));
-      }
-
-      const cancelledOrder = await Order.findOneAndUpdate(
-        { _id: req.params.id, status: 'pending' },
-        { $set: { status: 'cancelled' } },
+    const resetCode = { $unset: { otp: '', otpSentAt: '' } };
+    if (isStudent) {
+      const cancelled = await Order.findOneAndUpdate(
+        { _id: order._id, student: req.user.id, status: { $in: ['pending', 'accepted'] } },
+        { ...resetCode, $set: { status: 'cancelled', otpAttempts: 0, updatedAt: new Date() } },
         { new: true }
       );
+      if (!cancelled) throw new ApiError('Orders can only be cancelled before pickup', 409);
 
-      if (!cancelledOrder) {
-        return next(new ApiError('Order cannot be cancelled in its current state', 400));
-      }
-
-      // Atomic refund reward to student wallet
-      await User.findByIdAndUpdate(req.user.id, { $inc: { walletBalance: cancelledOrder.rewardAmount } });
-
-      // Log refund transaction
+      // Only the request that claimed cancellation can issue the refund.
+      await User.findByIdAndUpdate(cancelled.student, { $inc: { walletBalance: cancelled.rewardAmount } });
       await Transaction.create({
-        user: req.user.id,
-        amount: cancelledOrder.rewardAmount,
+        user: cancelled.student,
+        amount: cancelled.rewardAmount,
         type: 'deposit_refund',
-        order: cancelledOrder._id,
+        order: cancelled._id,
         status: 'success',
         description: 'Order Reward Refund'
       });
 
-      req.io.emit('order_cancelled', { orderId: cancelledOrder._id });
-
-      return res.status(200).json({
-        success: true,
-        message: 'Order cancelled. Reward refunded to wallet.',
-        order: cancelledOrder
-      });
+      notifyOrder(req.io, cancelled);
+      req.io.emit('order_cancelled', { orderId: cancelled.id });
+      return res.status(200).json({ success: true, message: 'Order cancelled. Reward refunded to wallet.', order: cancelled });
     }
 
-    // Scenario 2: Accepted order - Partner cancels (reverts back to pending, penalizes partner)
-    if (order.status === 'accepted') {
-      if (isPartner) {
-        // Revert to pending
-        const revertedOrder = await Order.findOneAndUpdate(
-          { _id: req.params.id, status: 'accepted' },
-          { $set: { status: 'pending', partner: null } },
-          { new: true }
-        );
+    const reopened = await Order.findOneAndUpdate(
+      { _id: order._id, partner: req.user.id, status: 'accepted' },
+      { ...resetCode, $set: { status: 'pending', partner: null, otpAttempts: 0, updatedAt: new Date() } },
+      { new: true }
+    );
+    if (!reopened) throw new ApiError('A delivery run can only be released before pickup', 409);
 
-        if (!revertedOrder) {
-          return next(new ApiError('Order cannot be cancelled in its current state', 400));
-        }
+    const partnerRoom = 'user:' + req.user.id;
+    req.io.in(partnerRoom).socketsLeave(reopened.id);
+    await updateCompletionRate(await User.findById(req.user.id), 0);
+    notifyOrder(req.io, reopened);
+    req.io.to(partnerRoom).emit('order_status_change', { orderId: reopened.id, status: 'pending' });
+    req.io.emit('order_created', {
+      id: reopened._id,
+      category: reopened.category,
+      itemName: reopened.itemName,
+      pickupLocation: reopened.pickupLocation,
+      dropHostel: reopened.dropHostel,
+      rewardAmount: reopened.rewardAmount,
+      expectedTime: reopened.expectedTime
+    });
 
-        // Penalize partner completion score
-        const partnerUser = await User.findById(req.user.id);
-        const allAccepted = await Order.countDocuments({ partner: req.user.id });
-        const allCompleted = await Order.countDocuments({ partner: req.user.id, status: 'completed' });
-        partnerUser.completionRate = Math.round((allCompleted / allAccepted) * 100) || 0;
-        
-        // Remove trusted badge if score falls below criteria
-        if (partnerUser.completionRate < 95) {
-          partnerUser.statusBadge = 'none';
-        }
-        await partnerUser.save();
-
-        req.io.to(revertedOrder._id.toString()).emit('order_status_change', {
-          orderId: revertedOrder._id,
-          status: 'pending'
-        });
-
-        // Broadcast to public feed that it is active again
-        req.io.emit('order_created', {
-          id: revertedOrder._id,
-          category: revertedOrder.category,
-          itemName: revertedOrder.itemName,
-          pickupLocation: revertedOrder.pickupLocation,
-          dropHostel: revertedOrder.dropHostel,
-          rewardAmount: revertedOrder.rewardAmount,
-          expectedTime: revertedOrder.expectedTime
-        });
-
-        return res.status(200).json({
-          success: true,
-          message: 'Delivery cancelled. Request returned to public feed. Completion rating penalized.',
-          order: revertedOrder
-        });
-      }
-
-      if (isStudent) {
-        // Student cancels an already accepted order
-        const cancelledOrder = await Order.findOneAndUpdate(
-          { _id: req.params.id, status: 'accepted' },
-          { $set: { status: 'cancelled' } },
-          { new: true }
-        );
-
-        if (!cancelledOrder) {
-          return next(new ApiError('Order cannot be cancelled in its current state', 400));
-        }
-
-        // Atomic refund reward to student wallet
-        await User.findByIdAndUpdate(cancelledOrder.student, { $inc: { walletBalance: cancelledOrder.rewardAmount } });
-
-        // Log refund
-        await Transaction.create({
-          user: cancelledOrder.student,
-          amount: cancelledOrder.rewardAmount,
-          type: 'deposit_refund',
-          order: cancelledOrder._id,
-          status: 'success',
-          description: 'Order Reward Refund'
-        });
-
-        req.io.to(cancelledOrder._id.toString()).emit('order_status_change', {
-          orderId: cancelledOrder._id,
-          status: 'cancelled'
-        });
-
-        return res.status(200).json({
-          success: true,
-          message: 'Accepted order cancelled. Reward refunded to student wallet.',
-          order: cancelledOrder
-        });
-      }
-    }
-
-    return next(new ApiError('Completed or already cancelled orders cannot be modified', 400));
-
+    res.status(200).json({ success: true, message: 'Delivery released. The request is open again.', order: reopened });
   } catch (error) {
     next(error);
   }
@@ -586,15 +554,10 @@ export const getUserOrderHistory = async (req, res, next) => {
     .sort({ createdAt: -1 })
     .lean();
 
-    // Only allow student owner to receive their own OTP code
-    const orders = rawOrders.map((order) => {
-      const isOwner =
-        (order.student?._id ? order.student._id.toString() : order.student?.toString()) === req.user.id;
-      if (!isOwner) {
-        delete order.otp;
-      }
-      return order;
-    });
+    const orders = rawOrders.map((order) => serializeOrder(order, {
+      owner: order.student?._id.toString() === req.user.id,
+      participant: true
+    }));
 
     res.status(200).json({
       success: true,
