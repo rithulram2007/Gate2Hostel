@@ -148,14 +148,27 @@ export const Home = () => {
         </div>
       </main>
 
+      <section aria-labelledby="how-it-works" className="relative z-10 mx-auto w-full max-w-7xl px-6 pb-10 lg:pb-16">
+        <h2 id="how-it-works" className="mb-5 text-2xl font-bold text-slate-900 dark:text-white">How It Works</h2>
+        <ol className="grid gap-3 md:grid-cols-3">
+          {[
+            ['Post a request', 'Verify your VIT student email, then enter what to pick up, where to deliver it, and the simulated reward.'],
+            ['Coordinate pickup', 'A delivery partner accepts your request. Use the order chat to agree on pickup and handoff.'],
+            ['Confirm the handoff', 'Share the delivery code when the item arrives. The partner uses it to complete the order and receive the simulated reward.']
+          ].map(([title, description], index) => (
+            <li key={title} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+              <h3 className="font-bold text-slate-900 dark:text-white"><span aria-hidden="true" className="mr-2 text-indigo-700 dark:text-indigo-300">{index + 1}.</span>{title}</h3>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">{description}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
       {/* Categories Grid */}
       <section className="bg-white dark:bg-slate-900/50 py-16 relative z-10 transition-colors">
         <div className="max-w-7xl mx-auto px-6">
           <div className="text-center space-y-3 mb-12">
             <h2 className="text-3xl font-bold text-slate-800 dark:text-white">What students can request</h2>
-            <p className="text-slate-500 dark:text-slate-400 text-sm max-w-md mx-auto">
-              Share the delivery code at handoff to confirm arrival and release the simulated wallet reward.
-            </p>
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">

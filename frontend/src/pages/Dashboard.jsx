@@ -17,6 +17,7 @@ import {
 } from 'react-icons/fi';
 import { MdOutlineDeliveryDining } from 'react-icons/md';
 
+const formatRupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 export const Dashboard = () => {
   const { user, logout, updateUserInfo } = useAuth();
@@ -69,6 +70,8 @@ export const Dashboard = () => {
 
   const loadHistory = useCallback(async (signal) => (await axiosPrivate.get('/orders/history', { signal })).data.orders, [axiosPrivate]);
   const { data: historyOrders = [], loading: historyLoading, error: historyError, refresh: fetchPersonalHistory } = useLiveQuery(loadHistory);
+  const loadEarnings = useCallback(async (signal) => (await axiosPrivate.get('/transactions/earnings', { signal })).data, [axiosPrivate]);
+  const { data: earnings, error: earningsError, refresh: refreshEarnings } = useLiveQuery(loadEarnings, activeTab === 'partner');
 
   useEffect(() => {
     const now = Date.now();
@@ -80,14 +83,18 @@ export const Dashboard = () => {
 
   useEffect(() => {
     if (!socket) return;
-    const reconnect = () => { fetchPublicOrders(); fetchPersonalHistory(); };
+    const reconnect = () => { fetchPublicOrders(); fetchPersonalHistory(); refreshEarnings(); };
+    const statusChanged = ({ status }) => {
+      fetchPersonalHistory();
+      if (status === 'delivered') refreshEarnings();
+    };
     const handlers = {
       realtime_ready: reconnect, order_created: fetchPublicOrders, order_feed_changed: fetchPublicOrders,
-      order_cancelled: fetchPublicOrders, order_status_change: fetchPersonalHistory, order_otp_renewed: fetchPersonalHistory
+      order_cancelled: fetchPublicOrders, order_status_change: statusChanged, order_otp_renewed: fetchPersonalHistory
     };
     for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
     return () => { for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler); };
-  }, [socket, fetchPublicOrders, fetchPersonalHistory]);
+  }, [socket, fetchPublicOrders, fetchPersonalHistory, refreshEarnings]);
 
   // Create Order handler
   const postWalletAction = async (url, data, headers = {}) => {
@@ -115,7 +122,7 @@ export const Dashboard = () => {
     setSuccessMsg('');
     try {
       const response = await postWalletAction('/orders', formData, { 'Content-Type': 'multipart/form-data' });
-      setSuccessMsg('Request posted successfully!');
+      setSuccessMsg(response.data.message);
       
       // Update wallet balance locally
       updateUserInfo((current) => ({ ...current, walletBalance: response.data.walletBalance }));
@@ -132,8 +139,8 @@ export const Dashboard = () => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
-      await axiosPrivate.put(`/orders/${orderId}/accept`);
-      setSuccessMsg('Delivery accepted! Please connect with student.');
+      const { data } = await axiosPrivate.put(`/orders/${orderId}/accept`);
+      setSuccessMsg(data.message);
       fetchPublicOrders();
       fetchPersonalHistory();
     } catch (err) {
@@ -157,15 +164,15 @@ export const Dashboard = () => {
   const handleCompleteOrder = async (orderId) => {
     setErrorMsg('');
     setSuccessMsg('');
-    const otp = otpInputs[orderId];
-    if (!otp) {
-      setErrorMsg('Please enter verification OTP');
+    const otp = otpInputs[orderId]?.trim();
+    if (!/^\d{6}$/.test(otp || '')) {
+      setErrorMsg('Enter the six-digit delivery code from the requester.');
       return;
     }
 
     try {
       const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp });
-      setSuccessMsg('Verification successful! Wallet reward released.');
+      setSuccessMsg(response.data.message);
       
       // Update wallet balance locally
       updateUserInfo((current) => ({
@@ -175,18 +182,24 @@ export const Dashboard = () => {
       }));
       setTxRefreshTrigger((prev) => prev + 1);
       fetchPersonalHistory();
+      refreshEarnings();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'OTP verification failed.');
+      setErrorMsg(err.response?.data?.message || 'Could not confirm delivery. Check the code and try again.');
     }
   };
 
   // Cancel Order handler
   const handleCancelOrder = async (orderId) => {
+    const isRequester = activePlaced.some((order) => order._id === orderId);
+    if (!window.confirm(isRequester
+      ? 'Cancel this request? The reserved reward will return to your simulated wallet.'
+      : 'Release this delivery? Another partner will be able to accept it.')) return;
+
     setErrorMsg('');
     setSuccessMsg('');
     try {
       const { data } = await axiosPrivate.put(`/orders/${orderId}/cancel`);
-      setSuccessMsg('Cancellation success.');
+      setSuccessMsg(data.message);
       
       if (data.walletBalance !== undefined) {
         updateUserInfo((current) => ({ ...current, walletBalance: data.walletBalance }));
@@ -196,7 +209,7 @@ export const Dashboard = () => {
       fetchPublicOrders();
       fetchPersonalHistory();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to cancel order.');
+      setErrorMsg(err.response?.data?.message || 'Could not update the request. Try again.');
     }
   };
 
@@ -210,12 +223,12 @@ export const Dashboard = () => {
     setSubmittingWallet(true);
     try {
       const response = await postWalletAction('/profile/wallet/deposit', { amount: walletAmount });
-      setSuccessMsg(`Deposited ₹${walletAmount} successfully!`);
+      setSuccessMsg(`Added ${formatRupees.format(walletAmount)} to your simulated wallet.`);
       updateUserInfo((current) => ({ ...current, walletBalance: response.data.walletBalance }));
       setWalletAmount('');
       setTxRefreshTrigger((prev) => prev + 1);
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Deposit simulation failed.');
+      setErrorMsg(err.response?.data?.message || 'Could not add simulated funds. Try again.');
     } finally {
       setSubmittingWallet(false);
     }
@@ -227,7 +240,7 @@ export const Dashboard = () => {
     setSuccessMsg('');
     try {
       const response = await postWalletAction('/profile/partner/verify', {});
-      setSuccessMsg('Verified Partner Badge Activated!');
+      setSuccessMsg('Your verified partner badge is active. The refundable deposit is reserved.');
       updateUserInfo(response.data.user);
       setTxRefreshTrigger((prev) => prev + 1);
     } catch (err) {
@@ -492,6 +505,23 @@ export const Dashboard = () => {
           {/* Partner Mode Workspace */}
           {activeTab === 'partner' && (
             <div className="space-y-6">
+              <section aria-labelledby="partner-earnings" className="rounded-2xl border border-slate-200/50 bg-white p-4 shadow-sm dark:border-slate-800/50 dark:bg-slate-900 sm:p-6">
+                <h2 id="partner-earnings" className="flex items-center gap-2 font-bold text-slate-900 dark:text-white">
+                  <FiCreditCard aria-hidden="true" className="text-indigo-700 dark:text-indigo-300" /> Simulated delivery earnings
+                </h2>
+                {earningsError ? (
+                  <p role="alert" className="mt-2 text-sm text-rose-700 dark:text-rose-300">Could not load earnings. <button type="button" onClick={refreshEarnings} className="underline">Retry</button></p>
+                ) : !earnings ? (
+                  <p role="status" className="mt-2 text-sm text-slate-600 dark:text-slate-400">Loading earnings…</p>
+                ) : earnings.count === 0 ? (
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">No delivery rewards credited yet.</p>
+                ) : (
+                  <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <p className="text-2xl font-bold tabular-nums text-indigo-700 dark:text-indigo-300">{formatRupees.format(earnings.total)}</p>
+                    <p className="text-sm text-slate-600 dark:text-slate-400">All time · {earnings.count} credited {earnings.count === 1 ? 'reward' : 'rewards'}</p>
+                  </div>
+                )}
+              </section>
               
               {/* Online/Offline Coordinator toggles */}
               <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm flex flex-wrap items-center justify-between gap-3">

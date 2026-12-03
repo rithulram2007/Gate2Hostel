@@ -5,7 +5,7 @@ import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import { legacyAmount, parseAmount } from '../utils/money.js';
 import { assignmentKey, discoveryHostel, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
-import { publishOrderNotification } from '../utils/orderNotifications.js';
+import { flushOrderNotifications, orderNotificationEvent } from '../utils/orderNotifications.js';
 import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, requireWalletTransactions, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
 import { downloadPrivateImage, uploadImage } from '../config/cloudinary.js';
 
@@ -32,6 +32,7 @@ const serializeOrder = (order, { owner = false, participant = false } = {}) => {
   const result = order.toObject ? order.toObject() : { ...order };
   delete result.attachmentMedia;
   delete result.chatAssignment;
+  delete result.notificationOutbox;
   result.status = normalizeOrderStatus(result.status);
   const isPickedUp = result.status === 'picked_up';
   if (isPickedUp && (owner || participant)) {
@@ -98,11 +99,11 @@ export const createOrder = async (req, res, next) => {
         id: order.id, category: order.category, itemName: order.itemName, pickupLocation: order.pickupLocation,
         dropHostel: discoveryHostel(order.dropHostel), rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
       });
-      await publishOrderNotification(req.io, order, 'created');
     }
+    await flushOrderNotifications(req.io, order._id);
     res.status(201).json({
       success: true,
-      message: 'Order created and reward locked successfully',
+      message: 'Request posted. The reward is reserved in your simulated wallet.',
       order,
       walletBalance: (await loadWallet(req.user.id)).walletBalance,
       replayed: result.replayed
@@ -123,7 +124,10 @@ const createReservedOrder = async (req, orderFields, request) => {
     const wallet = await loadWallet(req.user.id, session);
     applyWalletChange(wallet, -orderFields.rewardAmount);
     await wallet.save({ session });
-    const order = await new Order({ ...orderFields, attachmentImage: attachment.url, attachmentMedia: attachment.media }).save({ session });
+    const order = await new Order({
+      ...orderFields, attachmentImage: attachment.url, attachmentMedia: attachment.media,
+      notificationOutbox: [orderNotificationEvent('created')]
+    }).save({ session });
     await recordWalletEntry({
       user: wallet._id, amount: -order.rewardAmount, type: 'reward_payment', order: order._id,
       description: 'Order Reward Escrow'
@@ -299,6 +303,7 @@ export const acceptOrder = async (req, res, next) => {
       { _id: req.params.id, status: 'pending', student: { $ne: req.user.id }, partner: null },
       {
         $set: { partner: req.user.id, status: 'accepted', chatAssignment: crypto.randomUUID(), otpAttempts: 0, updatedAt: new Date() },
+        $push: { notificationOutbox: orderNotificationEvent('accepted', req.user.id) },
         $unset: { otp: '', otpSentAt: '' }
       },
       { new: true }
@@ -314,8 +319,8 @@ export const acceptOrder = async (req, res, next) => {
 
     notifyOrder(req.io, order);
     req.io.emit('order_feed_changed', { orderId: order.id });
-    await publishOrderNotification(req.io, order, 'accepted');
-    res.status(200).json({ success: true, message: 'Order accepted successfully', order });
+    await flushOrderNotifications(req.io, order._id);
+    res.status(200).json({ success: true, message: 'Delivery accepted. Use the order chat to coordinate pickup.', order });
   } catch (error) {
     next(error);
   }
@@ -328,14 +333,17 @@ export const pickupOrder = async (req, res, next) => {
     if (order.status !== 'accepted') throw new ApiError('Only accepted orders can be picked up', 409);
 
     const updated = await Order.findOneAndUpdate(
-      { _id: order._id, partner: req.user.id, status: 'accepted' },
-      { $set: { status: 'picked_up', ...newOtp(order.otp), updatedAt: new Date() } },
+      { _id: order._id, partner: req.user.id, status: 'accepted', chatAssignment: order.chatAssignment ?? null },
+      {
+        $set: { status: 'picked_up', ...newOtp(order.otp), updatedAt: new Date() },
+        $push: { notificationOutbox: orderNotificationEvent('picked_up', req.user.id) }
+      },
       { new: true }
     );
     if (!updated) throw new ApiError('Order is no longer available for pickup', 409);
 
     notifyOrder(req.io, updated);
-    await publishOrderNotification(req.io, updated, 'picked_up');
+    await flushOrderNotifications(req.io, updated._id);
     res.status(200).json({
       success: true,
       message: 'Pickup confirmed. The requester has the delivery code.',
@@ -395,6 +403,7 @@ export const completeOrder = async (req, res, next) => {
         { ...activeOrder, otp },
         {
           $set: { status: 'delivered', otpAttempts: 0, updatedAt: new Date() },
+          $push: { notificationOutbox: orderNotificationEvent('delivered', req.user.id) },
           $unset: { otp: '', otpSentAt: '' }
         },
         { new: true, session }
@@ -440,14 +449,12 @@ export const completeOrder = async (req, res, next) => {
       throw new ApiError('The delivery code changed. Check with the requester and try again.', 409);
     }
 
-    if (!result.replayed) {
-      notifyOrder(req.io, result.order);
-      await publishOrderNotification(req.io, result.order, 'delivered');
-    }
+    if (!result.replayed) notifyOrder(req.io, result.order);
+    await flushOrderNotifications(req.io, result.order._id);
     const wallet = await loadWallet(req.user.id);
     res.status(200).json({
       success: true,
-      message: 'Order verified and delivered. Wallet payout completed.',
+      message: 'Delivery confirmed. The reward was added to your simulated wallet.',
       order: result.order,
       walletBalance: wallet.walletBalance,
       totalDeliveries: wallet.totalDeliveries,
@@ -490,6 +497,9 @@ export const cancelOrder = async (req, res, next) => {
           { new: true, session }
         );
         if (!cancelled) throw new ApiError('Orders can only be cancelled before pickup', 409);
+        await cancelled.updateOne({
+          $push: { notificationOutbox: orderNotificationEvent('cancelled', cancelled.partner) }
+        }, { session });
 
         const amount = await reservedReward(cancelled, session);
         const wallet = await loadWallet(req.user.id, session);
@@ -506,11 +516,11 @@ export const cancelOrder = async (req, res, next) => {
         if (result.order.partner) req.io.in(orderChatRoom(result.order)).socketsLeave(orderChatRoom(result.order));
         notifyOrder(req.io, result.order);
         req.io.emit('order_cancelled', { orderId: result.order.id });
-        await publishOrderNotification(req.io, result.order, 'cancelled');
       }
+      await flushOrderNotifications(req.io, result.order._id);
       return res.status(200).json({
         success: true,
-        message: 'Order cancelled. Reward refunded to wallet.',
+        message: 'Request cancelled. The reward was returned to your simulated wallet.',
         order: result.order,
         walletBalance: (await loadWallet(req.user.id)).walletBalance,
         replayed: result.replayed
@@ -519,7 +529,11 @@ export const cancelOrder = async (req, res, next) => {
 
     const reopened = await Order.findOneAndUpdate(
       { _id: order._id, partner: req.user.id, status: 'accepted', chatAssignment: order.chatAssignment ?? null },
-      { $unset: { ...resetCode.$unset, chatAssignment: '' }, $set: { status: 'pending', partner: null, otpAttempts: 0, updatedAt: new Date() } },
+      {
+        $unset: { ...resetCode.$unset, chatAssignment: '' },
+        $set: { status: 'pending', partner: null, otpAttempts: 0, updatedAt: new Date() },
+        $push: { notificationOutbox: orderNotificationEvent('released') }
+      },
       { new: true }
     );
     if (!reopened) throw new ApiError('A delivery run can only be released before pickup', 409);
@@ -529,7 +543,7 @@ export const cancelOrder = async (req, res, next) => {
     await updateCompletionRate(await User.findById(req.user.id), 0);
     notifyOrder(req.io, reopened);
     req.io.to(partnerRoom).emit('order_status_change', { orderId: reopened.id, status: 'pending' });
-    await publishOrderNotification(req.io, reopened, 'released', order.chatAssignment);
+    await flushOrderNotifications(req.io, reopened._id);
     req.io.emit('order_created', {
       id: reopened._id,
       category: reopened.category,

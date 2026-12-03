@@ -9,6 +9,13 @@ export const normalizeOrderStatus = (status) => {
   return status;
 };
 
+const OrderNotificationEventSchema = new mongoose.Schema({
+  action: { type: String, required: true },
+  partner: mongoose.Schema.Types.ObjectId,
+  createdAt: { type: Date, required: true },
+  nextAttemptAt: { type: Date, required: true }
+});
+
 const OrderSchema = new mongoose.Schema({
   student: {
     type: mongoose.Schema.Types.ObjectId,
@@ -58,6 +65,7 @@ const OrderSchema = new mongoose.Schema({
   },
   attachmentMedia: { type: String, select: false },
   chatAssignment: String,
+  notificationOutbox: { type: [OrderNotificationEventSchema], default: undefined, select: false },
   status: {
     type: String,
     enum: ['pending', 'accepted', 'picked_up', 'delivered', 'cancelled', 'delivered_to_hostel', 'completed'],
@@ -88,6 +96,7 @@ OrderSchema.set('toJSON', {
     delete json.otp;
     delete json.attachmentMedia;
     delete json.chatAssignment;
+    delete json.notificationOutbox;
   }
 });
 
@@ -103,6 +112,7 @@ OrderSchema.index({ status: 1, category: 1, createdAt: -1, _id: -1 });
 OrderSchema.index({ status: 1, rewardAmount: -1, createdAt: -1, _id: -1 });
 OrderSchema.index({ student: 1, createdAt: -1 });
 OrderSchema.index({ partner: 1, createdAt: -1 });
+OrderSchema.index({ 'notificationOutbox.nextAttemptAt': 1 }, { sparse: true });
 
 const Order = mongoose.model('Order', OrderSchema);
 export default Order;

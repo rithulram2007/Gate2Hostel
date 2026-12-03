@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 
@@ -66,6 +67,23 @@ export const getTransactions = async (req, res, next) => {
         totalPages
       }
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getEarnings = async (req, res, next) => {
+  try {
+    const [earnings] = await Transaction.aggregate([
+      { $match: { user: new Types.ObjectId(req.user.id), type: 'reward_received', status: 'success' } },
+      { $group: {
+        _id: null,
+        total: { $sum: { $ifNull: ['$amountExact', { $toDecimal: '$amount' }] } },
+        count: { $sum: 1 }
+      } }
+    ]);
+    const total = earnings?.total.toString().replace(/(\.\d*?)0+(?=e|$)/i, '$1').replace(/\.(?=e|$)/i, '') ?? '0';
+    res.json({ total, count: earnings?.count ?? 0 });
   } catch (error) {
     next(error);
   }

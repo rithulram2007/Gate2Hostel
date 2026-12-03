@@ -2,21 +2,21 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 
+export function PageLoading({ message }) {
+  return (
+    <div role="status" className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300">
+      <div aria-hidden="true" className="size-10 rounded-full border-4 border-indigo-200 border-t-indigo-600 motion-safe:animate-spin dark:border-indigo-950 dark:border-t-indigo-400" />
+      <p className="mt-4 text-sm font-medium">{message}</p>
+    </div>
+  );
+}
+
 export const ProtectedRoute = ({ children, allowedRoles }) => {
   const { user, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500">
-        {/* Sleek loading micro-animation */}
-        <div className="relative w-12 h-12">
-          <div className="absolute inset-0 rounded-full border-4 border-indigo-200 dark:border-indigo-950"></div>
-          <div className="absolute inset-0 rounded-full border-4 border-t-indigo-600 dark:border-t-indigo-400 animate-spin"></div>
-        </div>
-        <p className="mt-4 text-xs font-semibold uppercase tracking-widest text-slate-400">Loading Session...</p>
-      </div>
-    );
+    return <PageLoading message="Checking your session…" />;
   }
 
   if (!user) {

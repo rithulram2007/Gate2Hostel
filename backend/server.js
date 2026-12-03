@@ -10,6 +10,7 @@ import mongoose from 'mongoose';
 import ApiError from './utils/apiError.js';
 import { authenticateAccess } from './middlewares/authMiddleware.js';
 import { assignmentKey, canWriteOrderChat, isOrderParticipant, orderChatRoom } from './utils/orderAccess.js';
+import { startOrderNotificationWorker } from './utils/orderNotifications.js';
 
 import validateEnv from './utils/validateEnv.js';
 import connectDB from './config/db.js';
@@ -221,6 +222,7 @@ app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 await connectDB();
+server.once('close', startOrderNotificationWorker(io));
 server.listen(PORT, () => {
   console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
 });

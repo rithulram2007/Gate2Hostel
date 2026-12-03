@@ -489,7 +489,7 @@ export const Admin = () => {
                 </div>
 
                 {/* Analytical Deep-Dives (Two Column Layout) */}
-                <div className="grid lg:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   {/* Left Column: Order Categories & Status Breakdown */}
                   <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-5">
                     <div className="flex items-center justify-between">
@@ -539,9 +539,9 @@ export const Admin = () => {
 
                     {/* Order Fulfillment Breakdown Meter */}
                     <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-slate-700 dark:text-slate-300">Order Status Distribution</span>
-                        <span className="text-slate-600 dark:text-slate-400 text-[11px] font-mono">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                        <span className="font-bold text-slate-700 dark:text-slate-300">Orders by status</span>
+                        <span className="text-slate-600 dark:text-slate-400 text-[11px]">
                           {analytics.completedOrders} completed • {analytics.pendingOrders} pending • {analytics.cancelledOrders} cancelled
                         </span>
                       </div>
@@ -566,7 +566,7 @@ export const Admin = () => {
                           </>
                         )}
                       </div>
-                      <div className="flex items-center gap-4 text-[10px] text-slate-600 dark:text-slate-400 pt-1">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-slate-600 dark:text-slate-400 pt-1">
                         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500" /> Completed</span>
                         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-amber-500" /> Pending</span>
                         <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-rose-500" /> Cancelled</span>

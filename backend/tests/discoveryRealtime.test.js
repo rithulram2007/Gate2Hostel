@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Types } from 'mongoose';
 import { createTestApi } from './helpers/testApi.js';
 
@@ -119,4 +120,62 @@ test('order events, persistent unread notices and chat cursors recover across re
   assert.equal((await as(owner, '/notifications/read', 'PUT')).status, 200);
   assert.equal((await as(owner, '/notifications')).body.unreadCount, 0);
   assert.equal((await as(partner, '/notifications')).body.unreadCount, 3);
+});
+
+test('a partial inbox write retries after settlement without duplicate notifications or credits', { timeout: 55000 }, async (t) => {
+  const { database, request, registerVerified } = await createTestApi(t);
+  const owner = (await registerVerified('retryowner')).body;
+  const partner = (await registerVerified('retrypartner')).body;
+  const as = (account, route, method, body) => request(route, apiOptions(account.accessToken, method, body));
+  const partnerId = new Types.ObjectId(partner.user._id);
+  assert.equal((await as(owner, '/profile/wallet/deposit', 'POST', { amount: 40 })).status, 200);
+  const created = await as(owner, '/orders', 'POST', { category: 'parcel', itemName: 'Notification retry',
+    pickupLocation: 'Gate', dropHostel: 'MH-A', rewardAmount: 10.25,
+    expectedTime: new Date(Date.now() + 3600000).toISOString() });
+  assert.equal(created.status, 201);
+  const id = created.body.order._id;
+  const route = '/orders/' + id;
+  assert.equal((await as(partner, route + '/accept', 'PUT')).status, 200);
+  assert.equal((await as(partner, route + '/pickup', 'PUT')).status, 200);
+  const { otp } = (await as(owner, route)).body.order;
+
+  await database.db.command({ collMod: 'notifications', validator: {
+    $or: [{ recipient: { $ne: partnerId } }, { title: { $ne: 'Order delivered' } }]
+  } });
+  const deliver = () => as(partner, route + '/deliver', 'PUT', { otp });
+  const delivered = await deliver();
+  assert.equal(delivered.status, 200);
+  assert.equal(delivered.body.walletBalance, 10.25);
+  assert.equal(delivered.body.order.status, 'delivered');
+  assert.equal('notificationOutbox' in delivered.body.order, false);
+
+  const notices = database.collection('notifications');
+  const event = { order: new Types.ObjectId(id), title: 'Order delivered' };
+  assert.equal(await notices.countDocuments(event), 1);
+  assert.equal((await as(owner, '/notifications/read', 'PUT')).status, 200);
+  const orders = database.collection('orders');
+  const pending = { _id: event.order, 'notificationOutbox.action': 'delivered' };
+  assert.equal(await orders.countDocuments(pending), 1);
+
+  await database.db.command({ collMod: 'notifications', validator: {} });
+  const deadline = Date.now() + 14000;
+  while (await orders.countDocuments(pending) && Date.now() < deadline) await delay(100);
+  assert.equal(await orders.countDocuments(pending), 0);
+  assert.equal(await notices.countDocuments(event), 2);
+  assert.equal(await notices.countDocuments({ ...event, recipient: partnerId, isRead: false }), 1);
+  assert.equal(await notices.countDocuments({ ...event, recipient: new Types.ObjectId(owner.user._id), isRead: true }), 1);
+
+  assert.equal((await deliver()).body.replayed, true);
+  assert.equal(await notices.countDocuments(event), 2);
+  const transactions = database.collection('transactions');
+  assert.equal(await transactions.countDocuments({ user: partnerId, order: event.order, type: 'reward_received' }), 1);
+  await transactions.insertMany([
+    { user: partnerId, type: 'reward_received', status: 'success', amount: 0.1 },
+    { user: partnerId, type: 'reward_received', status: 'success', amount: 0.2 },
+    { user: partnerId, type: 'reward_received', status: 'failed', amount: 500 },
+    { user: partnerId, type: 'deposit_refund', status: 'success', amount: 100 }
+  ]);
+  assert.deepEqual((await as(partner, '/transactions/earnings')).body, { total: '10.55', count: 3 });
+  assert.deepEqual((await as(owner, '/transactions/earnings')).body, { total: '0', count: 0 });
+  assert.equal((await request('/transactions/earnings')).status, 401);
 });

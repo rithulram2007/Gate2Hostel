@@ -1,5 +1,5 @@
 import express from 'express';
-import { getTransactions } from '../controllers/transactionController.js';
+import { getEarnings, getTransactions } from '../controllers/transactionController.js';
 import { protect } from '../middlewares/authMiddleware.js';
 
 const router = express.Router();
@@ -8,5 +8,6 @@ const router = express.Router();
 router.use(protect);
 
 router.get('/', getTransactions);
+router.get('/earnings', getEarnings);
 
 export default router;

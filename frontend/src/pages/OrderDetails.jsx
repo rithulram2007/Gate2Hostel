@@ -265,11 +265,11 @@ export const OrderDetails = () => {
     setSuccessMsg('');
     setSubmittingAction(true);
     try {
-      await axiosPrivate.put(`/orders/${orderId}/accept`);
-      setSuccessMsg('You have accepted this delivery request!');
+      const { data } = await axiosPrivate.put(`/orders/${orderId}/accept`);
+      setSuccessMsg(data.message);
       await fetchOrder();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to accept order');
+      setErrorMsg(err.response?.data?.message || 'Could not accept this request. Try again.');
       if (err.response?.status === 409) await fetchOrder();
     } finally {
       setSubmittingAction(false);
@@ -296,8 +296,8 @@ export const OrderDetails = () => {
   // Complete Order with OTP Action (for Partners)
   const handleCompleteOrder = async (e) => {
     e.preventDefault();
-    if (!otpInput) {
-      setErrorMsg('Please enter the 6-digit verification OTP');
+    if (!/^\d{6}$/.test(otpInput.trim())) {
+      setErrorMsg('Enter the six-digit delivery code from the requester.');
       return;
     }
 
@@ -305,8 +305,8 @@ export const OrderDetails = () => {
     setSuccessMsg('');
     setSubmittingAction(true);
     try {
-      const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp: otpInput });
-      setSuccessMsg('Delivery verified and completed! Wallet reward has been released.');
+      const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp: otpInput.trim() });
+      setSuccessMsg(response.data.message);
       
       // Update partner wallet balance locally
       updateUserInfo((current) => ({
@@ -317,7 +317,7 @@ export const OrderDetails = () => {
       setOtpInput('');
       await fetchOrder();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'OTP verification failed. Please re-check the code.');
+      setErrorMsg(err.response?.data?.message || 'Could not confirm delivery. Check the code and try again.');
       await fetchOrder();
     } finally {
       setSubmittingAction(false);
@@ -328,8 +328,8 @@ export const OrderDetails = () => {
   const handleCancelOrder = async () => {
     const isOwner = order?.student?._id === user?._id;
     const confirmText = isOwner
-      ? 'Are you sure you want to cancel this order? Your reward will be refunded to your wallet.'
-      : 'Are you sure you want to cancel your delivery run? The request will return to the campus feed.';
+      ? 'Cancel this request? The reserved reward will return to your simulated wallet.'
+      : 'Release this delivery? Another partner will be able to accept it.';
 
     if (!window.confirm(confirmText)) return;
 
@@ -338,7 +338,7 @@ export const OrderDetails = () => {
     setSubmittingAction(true);
     try {
       const { data } = await axiosPrivate.put(`/orders/${orderId}/cancel`);
-      setSuccessMsg('Order cancelled successfully.');
+      setSuccessMsg(data.message);
 
       // If student cancelled, refund was issued
       if (data.walletBalance !== undefined) {
@@ -347,7 +347,7 @@ export const OrderDetails = () => {
 
       await fetchOrder();
     } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to cancel order');
+      setErrorMsg(err.response?.data?.message || 'Could not update the request. Try again.');
     } finally {
       setSubmittingAction(false);
     }
@@ -1082,7 +1082,7 @@ export const OrderDetails = () => {
           orderId={order._id}
           orderTitle={order.itemName}
           onSuccess={() => {
-            setSuccessMsg('Complaint filed successfully. Campus administration has been notified.');
+            setSuccessMsg('Report submitted for administrator review.');
           }}
         />
       )}

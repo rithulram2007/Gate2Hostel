@@ -39,7 +39,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
 
     // Check wallet balance
     if (Number(formData.rewardAmount) > walletBalance) {
-      setError(`Insufficient wallet balance. You need ₹${formData.rewardAmount} but only have ₹${walletBalance}`);
+      setError(`This reward needs ₹${formData.rewardAmount}. You have ₹${walletBalance} in your simulated wallet. Lower the reward or add simulated funds.`);
       return;
     }
 
@@ -68,7 +68,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
       await onCreateSuccess(data);
       onClose();
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to place order request.');
+      setError(err.response?.data?.message || 'Could not post your request. Try again.');
     } finally {
       setSubmitting(false);
     }
