@@ -98,9 +98,9 @@ OrderSchema.pre('save', function (next) {
 });
 
 // Strategic database indexes for queries
-OrderSchema.index({ status: 1, createdAt: -1 });
-OrderSchema.index({ status: 1, category: 1, createdAt: -1 });
-OrderSchema.index({ status: 1, rewardAmount: -1 });
+OrderSchema.index({ status: 1, createdAt: -1, _id: -1 });
+OrderSchema.index({ status: 1, category: 1, createdAt: -1, _id: -1 });
+OrderSchema.index({ status: 1, rewardAmount: -1, createdAt: -1, _id: -1 });
 OrderSchema.index({ student: 1, createdAt: -1 });
 OrderSchema.index({ partner: 1, createdAt: -1 });
 

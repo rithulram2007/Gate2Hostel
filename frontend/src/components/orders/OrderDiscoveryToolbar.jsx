@@ -12,9 +12,7 @@ export const OrderDiscoveryToolbar = ({
   onSortChange,
   onResetFilters,
   hasActiveFilters,
-  totalOrdersCount = 0,
-  filteredOrdersCount = 0,
-  categoryCounts = {}
+  totalOrdersCount = 0
 }) => {
   const CATEGORIES = [
     { key: 'all', label: 'All Requests', icon: null },
@@ -49,6 +47,8 @@ export const OrderDiscoveryToolbar = ({
           <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs" />
           <input
             type="text"
+            maxLength={100}
+            aria-label="Search campus requests"
             placeholder="Search item, pickup spot, hostel, requester..."
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -71,6 +71,7 @@ export const OrderDiscoveryToolbar = ({
           {/* Hostel Dropdown */}
           <div className="relative flex-grow sm:flex-grow-0">
             <select
+              aria-label="Filter by hostel"
               value={selectedHostel}
               onChange={(e) => onHostelChange(e.target.value)}
               className="w-full sm:w-auto pl-3 pr-8 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-medium appearance-none cursor-pointer"
@@ -100,6 +101,7 @@ export const OrderDiscoveryToolbar = ({
           {/* Sort Selector */}
           <div className="relative flex-grow sm:flex-grow-0">
             <select
+              aria-label="Sort requests"
               value={sortBy}
               onChange={(e) => onSortChange(e.target.value)}
               className="w-full sm:w-auto pl-3 pr-8 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-medium appearance-none cursor-pointer"
@@ -132,7 +134,6 @@ export const OrderDiscoveryToolbar = ({
         {/* Horizontal Scrollable Category Pills */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 scrollbar-none max-w-full">
           {CATEGORIES.map((cat) => {
-            const count = categoryCounts[cat.key];
             const isSelected = selectedCategory === cat.key;
 
             return (
@@ -148,17 +149,6 @@ export const OrderDiscoveryToolbar = ({
               >
                 {cat.icon && <span className="text-[11px]">{cat.icon}</span>}
                 <span>{cat.label}</span>
-                {typeof count === 'number' && count > 0 && (
-                  <span
-                    className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
-                      isSelected
-                        ? 'bg-indigo-700 text-indigo-100'
-                        : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {count}
-                  </span>
-                )}
               </button>
             );
           })}
@@ -166,16 +156,7 @@ export const OrderDiscoveryToolbar = ({
 
         {/* Contextual Counter Summary */}
         <div className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5 flex-shrink-0">
-          {hasActiveFilters ? (
-            <span>
-              Showing <span className="font-bold text-slate-900 dark:text-white">{filteredOrdersCount}</span> of{' '}
-              {totalOrdersCount} available
-            </span>
-          ) : (
-            <span>
-              <span className="font-bold text-slate-900 dark:text-white">{totalOrdersCount}</span> requests available
-            </span>
-          )}
+          <span>{totalOrdersCount} {hasActiveFilters ? 'matching requests' : 'requests available'}</span>
         </div>
       </div>
     </div>

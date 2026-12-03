@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 
 const NotificationSchema = new mongoose.Schema({
+  order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order' },
+  eventKey: String,
   recipient: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -27,6 +29,12 @@ const NotificationSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   }
+});
+
+NotificationSchema.index({ recipient: 1, createdAt: -1, _id: -1 });
+NotificationSchema.index({ recipient: 1, isRead: 1 });
+NotificationSchema.index({ recipient: 1, eventKey: 1 }, {
+  unique: true, partialFilterExpression: { eventKey: { $type: 'string' } }
 });
 
 const Notification = mongoose.model('Notification', NotificationSchema);

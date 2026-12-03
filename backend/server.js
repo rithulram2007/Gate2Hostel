@@ -9,7 +9,7 @@ import dotenv from 'dotenv';
 import mongoose from 'mongoose';
 import ApiError from './utils/apiError.js';
 import { authenticateAccess } from './middlewares/authMiddleware.js';
-import { canWriteOrderChat, isOrderParticipant, orderChatRoom } from './utils/orderAccess.js';
+import { assignmentKey, canWriteOrderChat, isOrderParticipant, orderChatRoom } from './utils/orderAccess.js';
 
 import validateEnv from './utils/validateEnv.js';
 import connectDB from './config/db.js';
@@ -24,6 +24,7 @@ import reviewRoutes from './routes/reviewRoutes.js';
 import complaintRoutes from './routes/complaintRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import transactionRoutes from './routes/transactionRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 
 // Load Env variables and validate critical secrets fail-fast
 dotenv.config();
@@ -104,6 +105,7 @@ app.use('/api/reviews', reviewRoutes);
 app.use('/api/complaints', complaintRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/transactions', transactionRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Health Check
 app.get('/api/health', (req, res) => {
@@ -141,6 +143,7 @@ io.on('connection', (socket) => {
     onlineUsers.set(userId, (onlineUsers.get(userId) || 0) + 1);
     counted = true;
     io.emit('online_count', onlineUsers.size);
+    socket.emit('realtime_ready');
     return true;
   }, () => {
     socket.disconnect(true);
@@ -195,7 +198,9 @@ io.on('connection', (socket) => {
       const order = await allowedChat(payload?.roomId);
       if (!order) return;
       const room = orderChatRoom(order);
-      if (socket.rooms.has(room)) socket.to(room).emit(event, { userName: name });
+      if (socket.rooms.has(room)) socket.to(room).emit(event, {
+        orderId: order.id, assignment: assignmentKey(order), userName: name
+      });
     } catch { /* Discard unavailable or unauthorized typing updates. */ }
   };
   socket.on('typing_start', typing('user_typing'));

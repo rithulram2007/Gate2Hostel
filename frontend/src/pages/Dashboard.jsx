@@ -1,9 +1,11 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAxiosPrivate } from '../hooks/useAxiosPrivate';
-import { io } from 'socket.io-client';
+import { useRealtime } from '../contexts/RealtimeContext';
+import { useLiveQuery } from '../hooks/useLiveQuery';
+import NotificationInbox from '../components/common/NotificationInbox';
 import CreateOrderModal from '../components/orders/CreateOrderModal';
 import OrderDiscoveryToolbar from '../components/orders/OrderDiscoveryToolbar';
 import TransactionHistory from '../components/wallet/TransactionHistory';
@@ -15,21 +17,17 @@ import {
 } from 'react-icons/fi';
 import { MdOutlineDeliveryDining, MdOutlineCategory } from 'react-icons/md';
 
-const API_SOCKET_URL = import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace('/api', '') : 'http://localhost:5000';
 
 export const Dashboard = () => {
-  const { user, logout, updateUserInfo, accessToken } = useAuth();
+  const { user, logout, updateUserInfo } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const axiosPrivate = useAxiosPrivate();
-  const liveFeedRefresh = useRef(null);
+  const socket = useRealtime();
   const pendingWalletPosts = useRef(new Map());
 
   // States
   const [activeTab, setActiveTab] = useState('student'); // 'student' | 'partner'
   const [isOnline, setIsOnline] = useState(false);
-  const [orders, setOrders] = useState([]); // Available public orders
-  const [loadingPublicOrders, setLoadingPublicOrders] = useState(true);
-  const [historyOrders, setHistoryOrders] = useState([]); // User's personal order history
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [walletAmount, setWalletAmount] = useState('');
   const [otpInputs, setOtpInputs] = useState({});
@@ -45,108 +43,51 @@ export const Dashboard = () => {
   const [selectedHostel, setSelectedHostel] = useState('all');
   const [sortBy, setSortBy] = useState('newest');
   const [publicPage, setPublicPage] = useState(1);
-  const [publicPagination, setPublicPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 1 });
 
   // Debounce search input to prevent rapid API requests
   useEffect(() => {
+    if (searchQuery.trim() === debouncedSearch) return;
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchQuery);
+      setDebouncedSearch(searchQuery.trim());
+      setPublicPage(1);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedSearch]);
 
-  // Fetch public feed (pending orders) with backend pagination, sorting & filters
-  const fetchPublicOrders = useCallback(async (targetPage = publicPage) => {
-    setLoadingPublicOrders(true);
-    try {
-      const params = new URLSearchParams();
-      params.append('status', 'pending');
-      params.append('page', String(targetPage));
-      params.append('limit', '10');
-      if (sortBy) params.append('sortBy', sortBy);
-      if (selectedCategory && selectedCategory !== 'all') params.append('category', selectedCategory);
-      if (selectedHostel && selectedHostel !== 'all') params.append('dropHostel', selectedHostel);
-      if (debouncedSearch && debouncedSearch.trim()) params.append('search', debouncedSearch.trim().slice(0, 100));
-
-      const response = await axiosPrivate.get(`/orders?${params.toString()}`);
-      const rawOrders = response.data?.orders || [];
-      const normalized = rawOrders.map((ord) => ({
-        ...ord,
-        _id: ord._id || ord.id
-      }));
-      setOrders(normalized);
-      if (response.data?.pagination) {
-        setPublicPagination(response.data.pagination);
-      } else {
-        setPublicPagination({
-          page: targetPage,
-          limit: 10,
-          total: response.data?.total ?? normalized.length,
-          totalPages: Math.ceil((response.data?.total ?? normalized.length) / 10) || 1
-        });
-      }
-    } catch (error) {
-      console.error('Error fetching public orders:', error);
-    } finally {
-      setLoadingPublicOrders(false);
-    }
+  const loadDiscovery = useCallback(async (signal) => {
+    const params = { status: 'pending', page: publicPage, limit: 10, sortBy };
+    if (selectedCategory !== 'all') params.category = selectedCategory;
+    if (selectedHostel !== 'all') params.dropHostel = selectedHostel;
+    if (debouncedSearch) params.search = debouncedSearch;
+    return (await axiosPrivate.get('/orders', { params, signal })).data;
   }, [axiosPrivate, publicPage, sortBy, selectedCategory, selectedHostel, debouncedSearch]);
+  const { data: feed, loading: loadingPublicOrders, error: feedError, refresh: fetchPublicOrders } =
+    useLiveQuery(loadDiscovery, activeTab === 'partner' && isOnline);
+  const uniqueOrders = (rows) => [...new Map(rows.map((order) => [order._id, order])).values()];
+  const orders = uniqueOrders(feed?.orders || []);
+  const publicPagination = feed?.pagination || { page: 1, limit: 10, total: 0, totalPages: 1 };
 
-  // Refetch public orders whenever pagination, filters, or debounced search change
-  useEffect(() => {
-    fetchPublicOrders();
-  }, [fetchPublicOrders]);
-
-  useEffect(() => {
-    liveFeedRefresh.current = fetchPublicOrders;
-  }, [fetchPublicOrders]);
-
-  // Fetch personal order history (placed & accepted)
-  const fetchPersonalHistory = useCallback(async () => {
-    try {
-      const response = await axiosPrivate.get('/orders/history');
-      setHistoryOrders(response.data.orders);
-    } catch (error) {
-      console.error('Error fetching order history:', error);
-    }
-  }, [axiosPrivate]);
+  const loadHistory = useCallback(async (signal) => (await axiosPrivate.get('/orders/history', { signal })).data.orders, [axiosPrivate]);
+  const { data: historyOrders = [], loading: historyLoading, error: historyError, refresh: fetchPersonalHistory } = useLiveQuery(loadHistory);
 
   useEffect(() => {
     const now = Date.now();
-    const nextExpiry = historyOrders.reduce((earliest, order) => {
-      const expiry = Date.parse(order.otpExpiresAt);
-      return expiry > now ? Math.min(earliest, expiry) : earliest;
-    }, Infinity);
-    if (!Number.isFinite(nextExpiry)) return;
-    const timer = setTimeout(fetchPersonalHistory, nextExpiry - now);
+    const expiry = Math.min(...historyOrders.map((order) => Date.parse(order.otpExpiresAt)).filter((time) => time > now));
+    if (!Number.isFinite(expiry)) return;
+    const timer = setTimeout(fetchPersonalHistory, expiry - now);
     return () => clearTimeout(timer);
   }, [historyOrders, fetchPersonalHistory]);
 
-  // Initialize and WebSockets Setup
   useEffect(() => {
-    fetchPersonalHistory();
-
-    // Establish WebSocket Connection with authentication token
-    if (!accessToken) return;
-    const socket = io(API_SOCKET_URL, {
-      withCredentials: true,
-      auth: { token: accessToken }
-    });
-    socket.on('connect', () => {
-      console.log('Socket.IO connected to dashboard');
-    });
-
-    // Listen for live order feeds
-    socket.on('order_created', () => liveFeedRefresh.current?.());
-    socket.on('order_feed_changed', () => liveFeedRefresh.current?.());
-    socket.on('order_cancelled', () => liveFeedRefresh.current?.());
-    socket.on('order_status_change', fetchPersonalHistory);
-    socket.on('order_otp_renewed', fetchPersonalHistory);
-
-    return () => {
-      socket.disconnect();
+    if (!socket) return;
+    const reconnect = () => { fetchPublicOrders(); fetchPersonalHistory(); };
+    const handlers = {
+      realtime_ready: reconnect, order_created: fetchPublicOrders, order_feed_changed: fetchPublicOrders,
+      order_cancelled: fetchPublicOrders, order_status_change: fetchPersonalHistory, order_otp_renewed: fetchPersonalHistory
     };
-  }, [accessToken, fetchPersonalHistory]);
+    for (const [event, handler] of Object.entries(handlers)) socket.on(event, handler);
+    return () => { for (const [event, handler] of Object.entries(handlers)) socket.off(event, handler); };
+  }, [socket, fetchPublicOrders, fetchPersonalHistory]);
 
   // Create Order handler
   const postWalletAction = async (url, data, headers = {}) => {
@@ -314,23 +255,13 @@ export const Dashboard = () => {
   const activePlaced = activeOrders.filter((o) => o.student?._id === user._id);
   const activeAccepted = activeOrders.filter((o) => o.partner?._id === user._id);
 
-  // Category counts computed from raw pending orders
-  const categoryCounts = useMemo(() => {
-    const counts = { all: orders.length };
-    orders.forEach((ord) => {
-      if (ord.category) {
-        counts[ord.category] = (counts[ord.category] || 0) + 1;
-      }
-    });
-    return counts;
-  }, [orders]);
-
   // Check if any filters are actively applied
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
     selectedCategory !== 'all' ||
     selectedHostel !== 'all' ||
     sortBy !== 'newest';
+  const searchPending = searchQuery.trim() !== debouncedSearch;
 
   // Handlers for discovery toolbar with automatic page reset to 1
   const handleCategoryChange = (cat) => {
@@ -350,11 +281,11 @@ export const Dashboard = () => {
 
   const handleSearchChange = (query) => {
     setSearchQuery(query);
-    setPublicPage(1);
   };
 
   const handleResetFilters = () => {
     setSearchQuery('');
+    setDebouncedSearch('');
     setSelectedCategory('all');
     setSelectedHostel('all');
     setSortBy('newest');
@@ -363,27 +294,9 @@ export const Dashboard = () => {
 
   const handlePublicPageChange = (newPage) => {
     if (newPage < 1 || newPage > publicPagination.totalPages) return;
-    setPublicPage(newPage);
+    if (newPage === publicPage) fetchPublicOrders();
+    else setPublicPage(newPage);
   };
-
-  // Derived filtered orders (server-paginated, with client-side student-name search support)
-  const filteredOrders = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return orders;
-    return orders.filter((ord) => {
-      const itemName = (ord.itemName || '').toLowerCase();
-      const pickup = (ord.pickupLocation || '').toLowerCase();
-      const drop = (ord.dropHostel || '').toLowerCase();
-      const studentName = (ord.student?.name || '').toLowerCase();
-
-      return (
-        itemName.includes(query) ||
-        pickup.includes(query) ||
-        drop.includes(query) ||
-        studentName.includes(query)
-      );
-    });
-  }, [orders, searchQuery]);
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans flex flex-col">
@@ -408,6 +321,7 @@ export const Dashboard = () => {
                 <FiShield /> Admin Panel
               </Link>
             )}
+            <NotificationInbox />
             <button
               onClick={toggleTheme}
               className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 text-slate-700 dark:text-slate-200 transition-all"
@@ -618,7 +532,9 @@ export const Dashboard = () => {
                 <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
                   <FiActivity className="text-indigo-650 dark:text-indigo-400 animate-pulse" /> Active Requests
                 </h3>
-                {activePlaced.length === 0 ? (
+                {historyError ? (
+                  <p role="alert" className="text-sm text-rose-600">Could not load your orders. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>
+                ) : historyLoading && !historyOrders.length ? <p role="status" className="text-sm">Loading your orders...</p> : activePlaced.length === 0 ? (
                   <div className="p-8 rounded-3xl border border-dashed border-slate-250 dark:border-slate-800 text-center text-slate-450 dark:text-slate-500">
                     <p className="text-xs">No active requests placed right now.</p>
                   </div>
@@ -729,6 +645,8 @@ export const Dashboard = () => {
                 <div className="space-y-6">
                   
                   {/* Ongoing runs */}
+                  {historyError && <p role="alert" className="text-sm text-rose-600">Could not load your deliveries. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>}
+                  {historyLoading && !historyOrders.length && <p role="status" className="text-sm">Loading your deliveries...</p>}
                   {activeAccepted.length > 0 && (
                     <div className="space-y-4">
                       <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
@@ -840,11 +758,11 @@ export const Dashboard = () => {
                       onResetFilters={handleResetFilters}
                       hasActiveFilters={hasActiveFilters}
                       totalOrdersCount={publicPagination.total}
-                      filteredOrdersCount={publicPagination.total}
-                      categoryCounts={categoryCounts}
                     />
                     
-                    {loadingPublicOrders ? (
+                    {feedError ? (
+                      <div role="alert" className="text-sm text-rose-600">Could not load requests. <button type="button" className="underline" onClick={fetchPublicOrders}>Retry</button></div>
+                    ) : searchPending || (loadingPublicOrders && !feed) ? (
                       /* Skeleton Loading Cards */
                       <div className="grid sm:grid-cols-2 gap-4">
                         {[1, 2, 3, 4].map((n) => (
@@ -868,12 +786,12 @@ export const Dashboard = () => {
                           </div>
                         ))}
                       </div>
-                    ) : orders.length === 0 ? (
+                    ) : orders.length === 0 && !hasActiveFilters ? (
                       /* Empty State Case A: No pending orders on campus */
                       <div className="p-8 rounded-3xl border border-dashed border-slate-250 dark:border-slate-800 text-center text-slate-450 dark:text-slate-500">
                         <p className="text-xs">No pending requests available on campus right now. Check back soon!</p>
                       </div>
-                    ) : filteredOrders.length === 0 ? (
+                    ) : orders.length === 0 ? (
                       /* Empty State Case B: Orders exist, but none match filters */
                       <div className="p-8 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-3">
                         <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-450 dark:text-slate-500 flex items-center justify-center text-lg mx-auto">
@@ -896,7 +814,7 @@ export const Dashboard = () => {
                     ) : (
                       /* Filtered Order Grid */
                       <div className="grid sm:grid-cols-2 gap-4">
-                        {filteredOrders.map((ord) => (
+                        {orders.map((ord) => (
                           <div key={ord._id} className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/60 shadow-md flex flex-col justify-between space-y-4 hover:border-indigo-500/20 transition-all">
                             <div>
                               <div className="flex justify-between items-start">

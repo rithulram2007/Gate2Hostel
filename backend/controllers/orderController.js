@@ -4,7 +4,8 @@ import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import { legacyAmount, parseAmount } from '../utils/money.js';
-import { discoveryHostel, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
+import { assignmentKey, discoveryHostel, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
+import { publishOrderNotification } from '../utils/orderNotifications.js';
 import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, requireWalletTransactions, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
 import { downloadPrivateImage, uploadImage } from '../config/cloudinary.js';
 
@@ -92,10 +93,12 @@ export const createOrder = async (req, res, next) => {
     if (!order) throw new ApiError('The recorded order is unavailable', 409);
 
     if (!result.replayed) {
+      notifyOrder(req.io, order);
       req.io.emit('order_created', {
         id: order.id, category: order.category, itemName: order.itemName, pickupLocation: order.pickupLocation,
         dropHostel: discoveryHostel(order.dropHostel), rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
       });
+      await publishOrderNotification(req.io, order, 'created');
     }
     res.status(201).json({
       success: true,
@@ -166,92 +169,70 @@ export const getOrders = async (req, res, next) => {
   try {
     let query = {};
 
-    // Public discovery feed is strictly for pending orders for normal users
-    if (req.user && req.user.role === 'admin' && status && typeof status === 'string') {
-      const normalizedStatus = normalizeOrderStatus(status);
-      query.status = normalizedStatus === 'delivered' ? { $in: DELIVERED_STATUSES }
-        : normalizedStatus === 'picked_up' ? { $in: PICKED_UP_STATUSES }
-        : normalizedStatus;
-    } else {
-      query.status = 'pending'; // Normal users strictly discover pending requests
-    }
+    const requested = req.user.role === 'admin' && typeof status === 'string' ? normalizeOrderStatus(status) : 'pending';
+    query.status = requested === 'delivered' ? { $in: DELIVERED_STATUSES }
+      : requested === 'picked_up' ? { $in: PICKED_UP_STATUSES } : requested;
+    if (typeof category === 'string' && category !== 'all') query.category = category;
 
-    if (category && typeof category === 'string' && category !== 'all') {
-      query.category = category;
+    if (dropHostel === 'group_mh' || dropHostel === 'group_lh') {
+      query.dropHostel = { $regex: dropHostel === 'group_mh' ? '^MH-' : '^LH-', $options: 'i' };
+    } else if (typeof dropHostel === 'string' && dropHostel !== 'all') {
+      if (!/^(?:MH|LH)-[A-Z]$/i.test(dropHostel)) throw new ApiError('Invalid hostel filter', 400);
+      query.dropHostel = { $regex: '^' + dropHostel + '\\b', $options: 'i' };
     }
-
-    if (dropHostel && typeof dropHostel === 'string' && dropHostel !== 'all') {
-      // Support grouped hostel prefix filters (group_mh -> /^MH-/, group_lh -> /^LH-/)
-      if (dropHostel === 'group_mh') {
-        query.dropHostel = { $regex: '^MH-', $options: 'i' };
-      } else if (dropHostel === 'group_lh') {
-        query.dropHostel = { $regex: '^LH-', $options: 'i' };
-      } else {
-        query.dropHostel = { $regex: `^${dropHostel.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, $options: 'i' };
-      }
+    if (typeof minReward === 'string' && minReward.trim() && Number.isFinite(Number(minReward))) {
+      query.rewardAmount = { $gte: Math.max(0, Number(minReward)) };
     }
+    if (search !== undefined && typeof search !== 'string') throw new ApiError('Invalid search query', 400);
+    const term = search?.trim() || '';
+    if (term.length > 100) throw new ApiError('Search query cannot exceed 100 characters', 400);
 
-    if (minReward && !isNaN(Number(minReward))) {
-      const minVal = Math.max(0, Number(minReward));
-      query.rewardAmount = { $gte: minVal };
-    }
-
-    // Search query with 100 character length restriction & regex injection escaping
-    if (search && typeof search === 'string') {
-      if (search.trim().length > 100) {
-        return next(new ApiError('Search query cannot exceed 100 characters', 400));
-      }
-      const sanitizedSearch = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (sanitizedSearch) {
-        query.$or = [
-          { itemName: { $regex: sanitizedSearch, $options: 'i' } },
-          { pickupLocation: { $regex: sanitizedSearch, $options: 'i' } },
-          { dropHostel: { $regex: sanitizedSearch, $options: 'i' } }
-        ];
-      }
-    }
-
-    // Whitelist backend sorting
-    const SORT_MAP = {
-      newest: { createdAt: -1 },
-      oldest: { createdAt: 1 },
-      reward_desc: { rewardAmount: -1, createdAt: -1 },
-      reward_asc: { rewardAmount: 1, createdAt: -1 }
+    const sorts = {
+      newest: { createdAt: -1, _id: -1 }, oldest: { createdAt: 1, _id: 1 },
+      reward_desc: { rewardAmount: -1, createdAt: -1, _id: -1 },
+      reward_asc: { rewardAmount: 1, createdAt: 1, _id: 1 }
     };
-    const sortKey = typeof sortBy === 'string' && Object.hasOwn(SORT_MAP, sortBy) ? sortBy : 'newest';
-    const sortObject = SORT_MAP[sortKey];
-
-    // Sanitize pagination inputs
-    const parsedPage = Math.max(1, parseInt(page, 10) || 1);
-    const rawLimit = parseInt(limit, 10) || 10;
-    const parsedLimit = Math.min(50, Math.max(1, isNaN(rawLimit) ? 10 : rawLimit));
-    const skip = (parsedPage - 1) * parsedLimit;
-
-    // Total count for pagination metadata
-    const total = await Order.countDocuments(query);
-    const totalPages = Math.ceil(total / parsedLimit) || 1;
-
-    // Execute query with OTP projection exclusion, sorting, pagination, and lean()
-    const orders = await Order.find(query)
-      .select('-otp')
-      .populate('student', 'name averageRating isVerifiedPartner')
-      .sort(sortObject)
-      .skip(skip)
-      .limit(parsedLimit)
-      .lean();
-
-    res.status(200).json({
-      success: true,
-      count: orders.length,
-      total,
-      pagination: {
-        page: parsedPage,
-        limit: parsedLimit,
-        total,
-        totalPages
-      },
-      orders: orders.map(orderPreview)
-    });
+    const sort = typeof sortBy === 'string' && Object.hasOwn(sorts, sortBy) ? sorts[sortBy] : sorts.newest;
+    const requestedPage = Math.max(1, parseInt(page, 10) || 1);
+    const size = Math.min(50, Math.max(1, parseInt(limit, 10) || 10));
+    const fields = 'category itemName pickupLocation dropHostel rewardAmount expectedTime status createdAt student';
+    const memberFields = 'name averageRating isVerifiedPartner';
+    const projection = Object.fromEntries(fields.split(' ').map((field) => [field, 1]));
+    let total, orders;
+    const lastPage = (count) => Math.max(1, Math.ceil(count / size));
+    if (term) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const contains = { $regex: escaped, $options: 'i' };
+      const zones = ['MH','LH'].flatMap((prefix) => Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => prefix + '-' + letter));
+      const foundZones = zones.filter((zone) => zone.toLowerCase().includes(term.toLowerCase()));
+      const conditions = [{ itemName: contains }, { pickupLocation: contains }, { 'student.name': contains }];
+      if (foundZones.length) conditions.push({ dropHostel: { $regex: '^(?:' + foundZones.join('|') + ')\\b', $options: 'i' } });
+      const pipeline = [
+        { $match: query }, { $project: projection },
+        { $lookup: { from: 'users', localField: 'student', foreignField: '_id',
+          pipeline: [{ $project: { name: 1, averageRating: 1, isVerifiedPartner: 1 } }], as: 'student' } },
+        { $unwind: { path: '$student', preserveNullAndEmptyArrays: true } }, { $match: { $or: conditions } }
+      ];
+      const searchPage = async (target) => (await Order.aggregate([...pipeline, { $facet: {
+        totals: [{ $count: 'count' }],
+        rows: [{ $sort: sort }, { $skip: (target - 1) * size }, { $limit: size }]
+      } }]).option({ maxTimeMS: 5000 }))[0];
+      // Clamp very large offsets before handing them to MongoDB.
+      const bounded = Math.min(requestedPage, 1000000);
+      let result = await searchPage(bounded);
+      total = result.totals[0]?.count ?? 0;
+      if (total && bounded > lastPage(total)) result = await searchPage(lastPage(total));
+      total = result.totals[0]?.count ?? 0;
+      orders = result.rows;
+    } else {
+      total = await Order.countDocuments(query);
+      orders = await Order.find(query).select(fields).populate('student', memberFields)
+        .sort(sort).skip((Math.min(requestedPage, lastPage(total)) - 1) * size).limit(size).lean();
+    }
+    const totalPages = lastPage(total);
+    const currentPage = Math.min(requestedPage, totalPages);
+    res.json({ success: true, count: orders.length, total,
+      pagination: { page: currentPage, limit: size, total, totalPages }, orders: orders.map(orderPreview) });
   } catch (error) {
     next(error);
   }
@@ -283,6 +264,7 @@ export const getOrderById = async (req, res, next) => {
       success: true,
       order: {
         ...serializeOrder(order, { owner: isOwner, participant: isPartner }),
+        ...(order.partner && { chatVersion: assignmentKey(order) }),
         ...(order.attachmentMedia && { hasPrivateAttachment: true })
       }
     });
@@ -332,6 +314,7 @@ export const acceptOrder = async (req, res, next) => {
 
     notifyOrder(req.io, order);
     req.io.emit('order_feed_changed', { orderId: order.id });
+    await publishOrderNotification(req.io, order, 'accepted');
     res.status(200).json({ success: true, message: 'Order accepted successfully', order });
   } catch (error) {
     next(error);
@@ -352,6 +335,7 @@ export const pickupOrder = async (req, res, next) => {
     if (!updated) throw new ApiError('Order is no longer available for pickup', 409);
 
     notifyOrder(req.io, updated);
+    await publishOrderNotification(req.io, updated, 'picked_up');
     res.status(200).json({
       success: true,
       message: 'Pickup confirmed. The requester has the delivery code.',
@@ -456,7 +440,10 @@ export const completeOrder = async (req, res, next) => {
       throw new ApiError('The delivery code changed. Check with the requester and try again.', 409);
     }
 
-    if (!result.replayed) notifyOrder(req.io, result.order);
+    if (!result.replayed) {
+      notifyOrder(req.io, result.order);
+      await publishOrderNotification(req.io, result.order, 'delivered');
+    }
     const wallet = await loadWallet(req.user.id);
     res.status(200).json({
       success: true,
@@ -519,6 +506,7 @@ export const cancelOrder = async (req, res, next) => {
         if (result.order.partner) req.io.in(orderChatRoom(result.order)).socketsLeave(orderChatRoom(result.order));
         notifyOrder(req.io, result.order);
         req.io.emit('order_cancelled', { orderId: result.order.id });
+        await publishOrderNotification(req.io, result.order, 'cancelled');
       }
       return res.status(200).json({
         success: true,
@@ -541,6 +529,7 @@ export const cancelOrder = async (req, res, next) => {
     await updateCompletionRate(await User.findById(req.user.id), 0);
     notifyOrder(req.io, reopened);
     req.io.to(partnerRoom).emit('order_status_change', { orderId: reopened.id, status: 'pending' });
+    await publishOrderNotification(req.io, reopened, 'released', order.chatAssignment);
     req.io.emit('order_created', {
       id: reopened._id,
       category: reopened.category,

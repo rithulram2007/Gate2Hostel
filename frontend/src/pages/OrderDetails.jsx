@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { io } from 'socket.io-client';
+import { useRealtime } from '../contexts/RealtimeContext';
+import { useOrderChat } from '../hooks/useOrderChat';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAxiosPrivate } from '../hooks/useAxiosPrivate';
@@ -30,13 +31,9 @@ import FileComplaintModal from '../components/common/FileComplaintModal';
 import ReviewCard from '../components/reviews/ReviewCard';
 import ReviewForm from '../components/reviews/ReviewForm';
 
-const API_SOCKET_URL = import.meta.env.VITE_API_URL
-  ? import.meta.env.VITE_API_URL.replace('/api', '')
-  : 'http://localhost:5000';
-
 export const OrderDetails = () => {
   const { orderId } = useParams();
-  const { user, accessToken, updateUserInfo } = useAuth();
+  const { user, updateUserInfo } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const axiosPrivate = useAxiosPrivate();
 
@@ -44,10 +41,9 @@ export const OrderDetails = () => {
   const [order, setOrder] = useState(null);
   const [privateAttachment, setPrivateAttachment] = useState(null);
   const [isComplaintModalOpen, setIsComplaintModalOpen] = useState(false);
-  const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState('');
   const [loading, setLoading] = useState(true);
-  const [chatLoading, setChatLoading] = useState(true);
+  const [orderLoadError, setOrderLoadError] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
   const [otpInput, setOtpInput] = useState('');
@@ -57,14 +53,21 @@ export const OrderDetails = () => {
   const [successMsg, setSuccessMsg] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
   const [notFound, setNotFound] = useState(false);
-  const [typingUser, setTypingUser] = useState(null);
 
   // Review States
   const [existingReview, setExistingReview] = useState(null);
   const [reviewSuccess, setReviewSuccess] = useState('');
 
   // References
-  const socketRef = useRef(null);
+  const socket = useRealtime();
+  const assignment = order?._id === orderId ? order.chatVersion : null;
+  const chatWritable = ['accepted', 'picked_up'].includes(order?.status);
+  const { messages, loading: chatLoading, error: chatError, typing: typingUser, connected,
+    hasOlder, fetchingOlder, loadOlder, refresh: refreshChat, addMessage } = useOrderChat(orderId, assignment, chatWritable);
+  const pendingMessage = useRef(null);
+  const orderRequest = useRef(null);
+  const chatPanelRef = useRef(null);
+  const olderAnchor = useRef(null);
   const chatBottomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const otpExpiresAt = order?.otpExpiresAt;
@@ -104,13 +107,14 @@ export const OrderDetails = () => {
   };
 
   // Check if current user has already reviewed the other party for this order
-  const fetchOrderReview = useCallback(async (currentOrder) => {
-    if (!currentOrder || currentOrder.status !== 'delivered' || !user) {
+  const viewerId = user?._id;
+  const fetchOrderReview = useCallback(async (currentOrder, signal) => {
+    if (!currentOrder || currentOrder.status !== 'delivered' || !viewerId) {
       setExistingReview(null);
       return;
     }
 
-    const currentUserId = user._id;
+    const currentUserId = viewerId;
     const isStudentOwner = String(currentOrder.student?._id || currentOrder.student) === String(currentUserId);
     const isPartnerAssigned = currentOrder.partner && String(currentOrder.partner?._id || currentOrder.partner) === String(currentUserId);
     if (!isStudentOwner && !isPartnerAssigned) {
@@ -125,7 +129,8 @@ export const OrderDetails = () => {
     }
 
     try {
-      const response = await axiosPrivate.get(`/reviews/user/${revieweeId}`);
+      const response = await axiosPrivate.get(`/reviews/user/${revieweeId}`, { signal });
+      if (signal?.aborted) return;
       const myRev = response.data.reviews?.find(
         (r) =>
           String(r.order?._id || r.order) === String(currentOrder._id) &&
@@ -133,168 +138,122 @@ export const OrderDetails = () => {
       );
       setExistingReview(myRev || null);
     } catch {
-      setExistingReview(null);
+      if (!signal?.aborted) setExistingReview(null);
     }
-  }, [axiosPrivate, user]);
+  }, [axiosPrivate, viewerId]);
 
   // Fetch Order Details
   const fetchOrder = useCallback(async () => {
+    orderRequest.current?.abort();
+    const controller = new AbortController();
+    orderRequest.current = controller;
+    setOrderLoadError('');
+    setNotFound(false);
+    setUnauthorized(false);
     try {
-      const response = await axiosPrivate.get(`/orders/${orderId}`);
+      const response = await axiosPrivate.get(`/orders/${orderId}`, { signal: controller.signal });
+      if (controller.signal.aborted) return null;
       setOrder(response.data.order);
       setNotFound(false);
       setUnauthorized(false);
       if (response.data.order?.status === 'delivered') {
-        fetchOrderReview(response.data.order);
+        fetchOrderReview(response.data.order, controller.signal);
       } else {
         setExistingReview(null);
       }
       return response.data.order;
     } catch (err) {
+      if (controller.signal.aborted) return null;
       if (err.response?.status === 404) {
+        setOrder(null);
         setNotFound(true);
       } else if (err.response?.status === 403) {
+        setOrder(null);
         setUnauthorized(true);
       } else {
-        setErrorMsg(err.response?.data?.message || 'Failed to load order details');
+        setOrderLoadError(err.response?.data?.message || 'Could not load order details.');
       }
       return null;
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [axiosPrivate, orderId, fetchOrderReview]);
 
-  // Fetch Chat Messages
-  const fetchMessages = useCallback(async () => {
-    try {
-      setChatLoading(true);
-      const response = await axiosPrivate.get(`/chat/${orderId}`);
-      setMessages(response.data.messages || []);
-    } catch (err) {
-      // If order is pending or user not part of order yet, chat may not be authorized
-      console.log('Chat not available or not authorized for this order state');
-    } finally {
-      setChatLoading(false);
-    }
-  }, [axiosPrivate, orderId]);
-
-  // Initial Data Load
   useEffect(() => {
+    setLoading(true);
     fetchOrder();
-    fetchMessages();
-  }, [fetchOrder, fetchMessages]);
+    return () => orderRequest.current?.abort();
+  }, [fetchOrder]);
 
-  // Scroll chat on new messages
   useEffect(() => {
-    scrollToBottom(false);
+    setMessageText('');
+    setSendingMessage(false);
+    pendingMessage.current = null;
+    return () => clearTimeout(typingTimeoutRef.current);
+  }, [orderId, assignment]);
+
+  useEffect(() => {
+    if (!socket) return;
+    let timer;
+    const update = () => { clearTimeout(timer); timer = setTimeout(fetchOrder, 100); };
+    const onStatus = ({ orderId: changed }) => { if (changed === orderId) update(); };
+    const onFeed = onStatus;
+    socket.on('order_status_change', onStatus);
+    socket.on('order_otp_renewed', onStatus);
+    socket.on('order_feed_changed', onFeed);
+    socket.on('order_cancelled', onFeed);
+    socket.on('realtime_ready', update);
+    return () => {
+      clearTimeout(timer);
+      socket.off('order_status_change', onStatus);
+      socket.off('order_otp_renewed', onStatus);
+      socket.off('order_feed_changed', onFeed);
+      socket.off('order_cancelled', onFeed);
+      socket.off('realtime_ready', update);
+    };
+  }, [socket, orderId, fetchOrder]);
+
+  useEffect(() => {
+    const panel = chatPanelRef.current;
+    if (panel && olderAnchor.current !== null) {
+      panel.scrollTop = panel.scrollHeight - olderAnchor.current;
+      olderAnchor.current = null;
+    } else scrollToBottom(false);
   }, [messages]);
 
-  // Socket.IO Setup & Event Handlers
-  useEffect(() => {
-    if (!orderId) return;
-
-    socketRef.current = io(API_SOCKET_URL, {
-      withCredentials: true,
-      auth: { token: accessToken }
-    });
-
-    socketRef.current.on('connect', () => {
-      // Join this order's room
-      socketRef.current.emit('join_room', orderId);
-    });
-
-    // Realtime chat messages
-    socketRef.current.on('new_message', (incomingMessage) => {
-      setMessages((prev) => {
-        // Prevent duplicate appending
-        if (prev.some((m) => m._id === incomingMessage._id)) return prev;
-        return [...prev, incomingMessage];
-      });
-      scrollToBottom(true);
-    });
-
-    // Typing indicators
-    socketRef.current.on('user_typing', ({ userName }) => {
-      setTypingUser(userName);
-    });
-
-    socketRef.current.on('user_stopped_typing', () => {
-      setTypingUser(null);
-    });
-
-    // Order status changes
-    socketRef.current.on('order_status_change', ({ orderId: changedOrderId }) => {
-      if (changedOrderId === orderId) {
-        fetchOrder();
-        fetchMessages();
-        socketRef.current?.emit('join_room', orderId);
-      }
-    });
-
-    socketRef.current.on('order_otp_renewed', ({ orderId: renewedOrderId }) => {
-      if (renewedOrderId === orderId) {
-        fetchOrder();
-      }
-    });
-
-    return () => {
-      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      if (socketRef.current) {
-        socketRef.current.emit('typing_stop', { roomId: orderId });
-        socketRef.current.emit('leave_room', orderId);
-        socketRef.current.off('new_message');
-        socketRef.current.off('user_typing');
-        socketRef.current.off('user_stopped_typing');
-        socketRef.current.off('order_status_change');
-        socketRef.current.off('order_otp_renewed');
-        socketRef.current.disconnect();
-      }
-    };
-  }, [orderId, accessToken, fetchOrder, fetchMessages]);
-
-  // Handle Chat Input with Typing Indicator
-  const handleInputChange = (e) => {
-    setMessageText(e.target.value);
-    if (socketRef.current) {
-      socketRef.current.emit('typing_start', {
-        roomId: orderId,
-        userName: user?.name || 'Someone'
-      });
-
-      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-      typingTimeoutRef.current = setTimeout(() => {
-        if (socketRef.current) {
-          socketRef.current.emit('typing_stop', { roomId: orderId });
-        }
-      }, 2000);
-    }
+  const handleInputChange = (event) => {
+    setMessageText(event.target.value);
+    if (!socket?.connected) return;
+    if (!typingTimeoutRef.current) socket.emit('typing_start', { roomId: orderId });
+    clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      typingTimeoutRef.current = null;
+      if (socket.connected) socket.emit('typing_stop', { roomId: orderId });
+    }, 1500);
   };
 
-  // Send Chat Message
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!messageText.trim() || sendingMessage) return;
-
-    const trimmed = messageText.trim();
-    setMessageText('');
-    setSendingMessage(true);
-
-    if (socketRef.current) {
-      socketRef.current.emit('typing_stop', { roomId: orderId });
+  const handleSendMessage = async (event) => {
+    event.preventDefault();
+    const content = messageText.trim();
+    if (!content || sendingMessage || !assignment) return;
+    if (pendingMessage.current?.content !== content) {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+      pendingMessage.current = { content, clientMessageId: id, assignment };
     }
-
+    const attempt = pendingMessage.current;
+    setErrorMsg('');
+    setSendingMessage(true);
+    if (socket?.connected) socket.emit('typing_stop', { roomId: orderId });
     try {
-      const response = await axiosPrivate.post(`/chat/${orderId}`, { content: trimmed });
-      // The socket event will also fire, but add optimistically if not already there
-      setMessages((prev) => {
-        if (prev.some((m) => m._id === response.data.message._id)) return prev;
-        return [...prev, response.data.message];
-      });
-      scrollToBottom(true);
-    } catch (err) {
-      setErrorMsg(err.response?.data?.message || 'Failed to send message');
-      setMessageText(trimmed); // Restore message text on failure
-    } finally {
+      const { data } = await axiosPrivate.post('/chat/' + orderId, attempt);
+      if (pendingMessage.current !== attempt) return;
+      addMessage(data.message);
+      pendingMessage.current = null;
+      setMessageText('');
+      setSendingMessage(false);
+    } catch (error) {
+      if (pendingMessage.current !== attempt) return;
+      setErrorMsg(error.response?.data?.message || 'Could not send message. Try again.');
       setSendingMessage(false);
     }
   };
@@ -316,8 +275,6 @@ export const OrderDetails = () => {
       await axiosPrivate.put(`/orders/${orderId}/accept`);
       setSuccessMsg('You have accepted this delivery request!');
       await fetchOrder();
-      await fetchMessages();
-      socketRef.current?.emit('join_room', orderId);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || 'Failed to accept order');
       if (err.response?.status === 409) await fetchOrder();
@@ -458,13 +415,18 @@ export const OrderDetails = () => {
     );
   }
 
-  if (!order) return null;
+  if (!order || order._id !== orderId) return orderLoadError ? (
+    <main className="mx-auto max-w-md p-8 text-center" role="alert">
+      <p>{orderLoadError}</p>
+      <button type="button" className="mt-3 underline" onClick={() => { setLoading(true); fetchOrder(); }}>Retry</button>
+    </main>
+  ) : null;
 
   // Determine User Role in this Order
   const isOwner = order.student?._id === user?._id;
   const isAssignedPartner = order.partner && order.partner._id === user?._id;
   const isParticipant = isOwner || isAssignedPartner;
-  const canChat = isParticipant && order.status !== 'pending';
+  const canChat = isParticipant && Boolean(assignment);
   const otpExpired = !otpExpiresAt || expiredOtpAt === otpExpiresAt || Date.parse(otpExpiresAt) <= Date.now();
   const otpLocked = order.otpAttempts >= 5;
   const targetUser = isOwner ? order.partner : order.student;
@@ -1017,7 +979,17 @@ export const OrderDetails = () => {
               </div>
 
               {/* Chat Messages Body */}
-              <div className="flex-grow overflow-y-auto py-4 space-y-3 pr-1">
+              <div ref={chatPanelRef} className="flex-grow overflow-y-auto py-4 space-y-3 pr-1">
+                {canChat && hasOlder && (
+                  <button type="button" disabled={fetchingOlder} className="text-xs text-indigo-600 underline" onClick={async () => {
+                    const panel = chatPanelRef.current;
+                    olderAnchor.current = panel.scrollHeight - panel.scrollTop;
+                    await loadOlder();
+                    requestAnimationFrame(() => { olderAnchor.current = null; });
+                  }}>Load older messages</button>
+                )}
+                {canChat && chatError && <p role="alert" className="text-xs text-rose-600">{chatError} <button type="button" className="underline" onClick={refreshChat}>Retry</button></p>}
+                {canChat && chatWritable && !connected && <p role="status" className="text-xs text-slate-500">Chat is reconnecting...</p>}
                 {!canChat ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
                     <FiMessageSquare className="text-3xl mb-2 opacity-50" />
@@ -1030,7 +1002,7 @@ export const OrderDetails = () => {
                   <div className="h-full flex items-center justify-center text-xs text-slate-400">
                     Loading conversation...
                   </div>
-                ) : messages.length === 0 ? (
+                ) : messages.length === 0 && !chatError ? (
                   <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
                     <FiMessageSquare className="text-2xl mb-2 text-indigo-400 opacity-60" />
                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">No messages yet</p>

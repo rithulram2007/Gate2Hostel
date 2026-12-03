@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const MessageSchema = new mongoose.Schema({
   assignment: String,
+  clientMessageId: String,
   order: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Order',
@@ -25,6 +26,10 @@ const MessageSchema = new mongoose.Schema({
 
 // Index for high-speed chronological message retrieval per order room
 MessageSchema.index({ order: 1, createdAt: 1 });
+MessageSchema.index({ order: 1, assignment: 1, createdAt: -1, _id: -1 });
+MessageSchema.index({ order: 1, assignment: 1, sender: 1, clientMessageId: 1 }, {
+  unique: true, partialFilterExpression: { clientMessageId: { $type: 'string' } }
+});
 
 const Message = mongoose.model('Message', MessageSchema);
 export default Message;

@@ -31,8 +31,8 @@ A modern, secure, full-stack peer-to-peer campus delivery platform designed for 
 
 ### 2. Real-Time Tracking & Chat
 - **Live State Updates:** Socket.IO publishes participant updates through `order_status_change` and `order_otp_renewed`, with discovery updates through `order_created`, `order_feed_changed`, and `order_cancelled`. Events carry no delivery codes.
-- **In-App Messaging:** Direct messaging between the requester and assigned delivery partner.
-- **Real-Time Notifications:** Instant alerts for order updates, assignments, and deliveries.
+- **In-App Messaging:** Order chat is scoped to the current assignment. Load older messages with `before`, or recover missed messages with `after`, using a message ID as the cursor.
+- **In-App Notifications:** The dashboard bell shows persisted order updates and an unread count. `GET /api/notifications` returns the latest 20 notices and `PUT /api/notifications/read` marks the current user's notices as read.
 
 ### 3. In-App Wallet & Transactions
 - **Simulated campus wallet:** Top-ups, reward reservations, delivery payouts, and refunds commit with their ledger entries in MongoDB transactions. New amounts accept up to two decimal places.
@@ -47,9 +47,9 @@ A modern, secure, full-stack peer-to-peer campus delivery platform designed for 
 - **User & Order Moderation:** Role management, order inspection, and dispute escalation handling.
 
 ### 6. Discovery, Pagination & High-Performance Search (Unit 9)
-- **Server-Side Pagination:** `GET /api/orders` supports `page` and `limit` query parameters with metadata (`totalOrders`, `totalPages`, `hasMore`).
+- **Server-Side Pagination:** `GET /api/orders` supports `page` and `limit` with metadata (`page`, `limit`, `total`, `totalPages`). Live updates keep the current filters and page, unless that page no longer exists.
 - **Whitelisted Sorting:** Secure sorting by `newest`, `oldest`, `reward_desc`, and `reward_asc`.
-- **Safe Regex Search:** Multi-field search (title, description, pickup/drop locations) bounded to 100 characters with regex escaping to prevent ReDoS.
+- **Literal Search:** Match item name, pickup location, visible hostel zone, or requester name. Search terms are capped at 100 characters and treated literally.
 - **Compound Database Indexes:** Optimized queries backed by compound indexes (`{ status: 1, category: 1, createdAt: -1 }` and `{ status: 1, rewardAmount: -1 }`).
 
 ---

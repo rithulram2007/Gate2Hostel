@@ -138,6 +138,7 @@ export const AuthProvider = ({ children }) => {
   const value = {
     user,
     accessToken,
+    refreshAccessToken,
     loading,
     login: (email, password) => startSession('/auth/login', { email, password }),
     loginWithGoogle: (idToken) => startSession('/auth/google', { idToken }),
