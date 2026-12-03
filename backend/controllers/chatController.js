@@ -1,89 +1,43 @@
-import Message from '../models/Message.js';
+﻿import Message from '../models/Message.js';
 import Order from '../models/Order.js';
 import ApiError from '../utils/apiError.js';
+import { assignmentKey, canWriteOrderChat, isOrderParticipant, orderChatRoom } from '../utils/orderAccess.js';
 
-// @desc    Get historical chat messages for an order room
-// @route   GET /api/chat/:orderId
-// @access  Private
+const chatOrder = async (req) => {
+  const order = await Order.findById(req.params.orderId).select('student partner status chatAssignment');
+  if (!order) throw new ApiError('Order not found', 404);
+  if (!order.partner || !isOrderParticipant(order, req.user.id)) throw new ApiError('Chat is restricted to order participants', 403);
+  return order;
+};
+
 export const getChatMessages = async (req, res, next) => {
-  const { orderId } = req.params;
-
   try {
-    const order = await Order.findById(orderId);
-    if (!order) {
-      return next(new ApiError('Order not found', 404));
-    }
-
-    // Auth Check
-    const isOwner = order.student.toString() === req.user.id;
-    const isPartner = order.partner && order.partner.toString() === req.user.id;
-    const isAdmin = req.user.role === 'admin';
-
-    if (!isOwner && !isPartner && !isAdmin) {
-      return next(new ApiError('You are not authorized to view this room chat history', 403));
-    }
-
-    const messages = await Message.find({ order: orderId })
-      .populate('sender', 'name profilePhoto')
-      .sort({ createdAt: 1 });
-
-    res.status(200).json({
-      success: true,
-      messages
-    });
+    const order = await chatOrder(req);
+    const assignment = assignmentKey(order);
+    const readLegacy = !order.chatAssignment && order.student.toString() === req.user.id;
+    const messages = await Message.find({
+      order: order._id,
+      assignment: readLegacy ? { $in: [assignment, null] } : assignment
+    }).populate('sender', 'name profilePhoto').sort({ createdAt: 1 });
+    res.json({ success: true, messages });
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Post message to order room chat
-// @route   POST /api/chat/:orderId
-// @access  Private
 export const sendChatMessage = async (req, res, next) => {
-  const { orderId } = req.params;
-  const { content } = req.body;
-
-  if (!content || typeof content !== 'string' || content.trim() === '') {
-    return next(new ApiError('Message content cannot be blank', 400));
-  }
-
-  const trimmedContent = content.trim();
-
-  if (trimmedContent.length > 1000) {
-    return next(new ApiError('Message content cannot exceed 1000 characters', 400));
-  }
-
   try {
-    const order = await Order.findById(orderId);
-    if (!order) {
-      return next(new ApiError('Order not found', 404));
-    }
-
-    // Auth Check
-    const isOwner = order.student.toString() === req.user.id;
-    const isPartner = order.partner && order.partner.toString() === req.user.id;
-
-    if (!isOwner && !isPartner) {
-      return next(new ApiError('You are not authorization to send messages to this order', 403));
-    }
-
+    const content = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+    if (!content || content.length > 1000) throw new ApiError('Enter a message of 1 to 1000 characters', 400);
+    const order = await chatOrder(req);
+    if (!canWriteOrderChat(order)) throw new ApiError('Chat is closed for this order', 409);
     const message = await Message.create({
-      order: orderId,
-      sender: req.user.id,
-      content: trimmedContent
+      order: order._id, assignment: assignmentKey(order), sender: req.user.id, content
     });
-
-    const populated = await Message.findById(message._id).populate('sender', 'name profilePhoto');
-
-    // Broadcast live event in order rooms
-    req.io.to(orderId).emit('new_message', populated);
-
-    res.status(201).json({
-      success: true,
-      message: populated
-    });
+    await message.populate('sender', 'name profilePhoto');
+    req.io.to(orderChatRoom(order)).emit('new_message', message);
+    res.status(201).json({ success: true, message });
   } catch (error) {
     next(error);
   }
 };
-export default { getChatMessages, sendChatMessage };

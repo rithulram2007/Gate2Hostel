@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { FiUser, FiMail, FiLock, FiPhone, FiHome, FiAlertCircle } from 'react-icons/fi';
+import { FiUser, FiMail, FiPhone, FiHome, FiAlertCircle } from 'react-icons/fi';
 import AuthLayout from '../layouts/AuthLayout';
 
 export const Register = () => {
@@ -9,8 +9,6 @@ export const Register = () => {
   const [formData, setFormData] = useState({
     name: '',
     email: '',
-    password: '',
-    confirmPassword: '',
     hostel: 'MH', // Default Men's Hostel
     block: 'A',
     roomNumber: '',
@@ -18,7 +16,7 @@ export const Register = () => {
   });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const navigate = useNavigate();
+  const [notice, setNotice] = useState('');
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -28,23 +26,16 @@ export const Register = () => {
     e.preventDefault();
     setError('');
 
-    // Check password matches
-    if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
     // Check email domains
-    if (!formData.email.endsWith('@vitstudent.ac.in')) {
+    if (!formData.email.trim().toLowerCase().endsWith('@vitstudent.ac.in')) {
       setError('Registration is restricted to @vitstudent.ac.in domains only.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const { confirmPassword, ...registerData } = formData;
-      await register(registerData);
-      navigate('/dashboard');
+      const response = await register(formData);
+      setNotice(response.message);
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please check inputs.');
     } finally {
@@ -63,6 +54,8 @@ export const Register = () => {
             <span>{error}</span>
           </div>
         )}
+
+        {notice && <p role="status" className="mb-4 text-sm text-emerald-700 dark:text-emerald-300">{notice}. Set your password from that link.</p>}
 
         <form onSubmit={handleSubmit} className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
           {/* Name */}
@@ -104,49 +97,6 @@ export const Register = () => {
                 placeholder="rahul.sharma2023@vitstudent.ac.in"
                 className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
               />
-            </div>
-          </div>
-
-          {/* Password Grid */}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
-                  <FiLock />
-                </span>
-                <input
-                  type="password"
-                  name="password"
-                  required
-                  value={formData.password}
-                  onChange={handleChange}
-                  placeholder="••••••"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-                Confirm Password
-              </label>
-              <div className="relative">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
-                  <FiLock />
-                </span>
-                <input
-                  type="password"
-                  name="confirmPassword"
-                  required
-                  value={formData.confirmPassword}
-                  onChange={handleChange}
-                  placeholder="••••••"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
-                />
-              </div>
             </div>
           </div>
 

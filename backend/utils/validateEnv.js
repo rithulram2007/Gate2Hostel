@@ -18,6 +18,13 @@ export const validateEnv = () => {
     console.error('Server cannot start safely without verified secrets. Exiting.');
     process.exit(1);
   }
+
+  const secrets = [process.env.JWT_ACCESS_SECRET, process.env.JWT_REFRESH_SECRET];
+  if (process.env.NODE_ENV === 'production' && (secrets[0] === secrets[1] ||
+      secrets.some((secret) => Buffer.byteLength(secret) < 32 || /^(?:your|mock)[_-]/i.test(secret)))) {
+    console.error('Production requires distinct, high-entropy JWT secrets of at least 32 bytes');
+    process.exit(1);
+  }
 };
 
 export default validateEnv;

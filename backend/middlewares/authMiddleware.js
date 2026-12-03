@@ -1,39 +1,31 @@
-import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import RefreshSession from '../models/RefreshSession.js';
 import ApiError from '../utils/apiError.js';
+import { verifyAccessToken } from '../utils/jwt.js';
+
+export const authenticateAccess = async (token) => {
+  let claims;
+  try { claims = verifyAccessToken(token); } catch {
+    throw new ApiError('Not authorized to access this route', 401);
+  }
+  const user = await User.findById(claims.id);
+  if (!user?.emailVerifiedAt) throw new ApiError('Sign in with a verified campus account', 401);
+  if (user.isBanned) throw new ApiError('Your account has been banned', 403);
+  const active = await RefreshSession.findOne({
+    _id: claims.sid, user: user._id, authVersion: user.authVersion, revokedAt: null, expiresAt: { $gt: new Date() }
+  }).select('expiresAt').lean();
+  if (!active) throw new ApiError('Session expired. Sign in again.', 401);
+  return { user, claims, sessionExpiresAt: active.expiresAt.getTime() };
+};
 
 export const protect = async (req, res, next) => {
-  let token;
-
-  if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-    token = req.headers.authorization.split(' ')[1];
-  }
-
-  if (!token) {
-    return next(new ApiError('Not authorized to access this route', 401));
-  }
-
   try {
-    // Verify token
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_ACCESS_SECRET
-    );
-
-    const user = await User.findById(decoded.id);
-
-    if (!user) {
-      return next(new ApiError('No user found with this id', 404));
-    }
-
-    if (user.isBanned) {
-      return next(new ApiError('Your account has been banned. Please contact admin.', 403));
-    }
-
+    const token = /^Bearer ([^\s]+)$/i.exec(req.get('Authorization') || '')?.[1];
+    const { user } = await authenticateAccess(token);
     req.user = user;
     next();
   } catch (error) {
-    return next(new ApiError('Not authorized to access this route', 401));
+    next(error);
   }
 };
 

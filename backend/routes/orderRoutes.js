@@ -1,9 +1,10 @@
 import express from 'express';
-import multer from 'multer';
+import { imageUpload } from '../middlewares/imageUpload.js';
 import {
   createOrder,
   getOrders,
   getOrderById,
+  getOrderAttachment,
   acceptOrder,
   pickupOrder,
   renewOrderOtp,
@@ -12,29 +13,16 @@ import {
   getUserOrderHistory
 } from '../controllers/orderController.js';
 import { protect } from '../middlewares/authMiddleware.js';
-import { otpLimiter, otpRenewalLimiter } from '../middlewares/rateLimiters.js';
+import { otpLimiter, otpRenewalLimiter, walletLimiter } from '../middlewares/rateLimiters.js';
 
 const router = express.Router();
 
-// Configure Multer for In-Memory uploads
-const storage = multer.memoryStorage();
-const upload = multer({
-  storage,
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB max
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image attachments are allowed'), false);
-    }
-  }
-});
-
 router.route('/')
-  .post(protect, upload.single('image'), createOrder)
+  .post(protect, walletLimiter, ...imageUpload('image'), createOrder)
   .get(protect, getOrders);
 
 router.get('/history', protect, getUserOrderHistory);
+router.get('/:id/attachment', protect, getOrderAttachment);
 
 router.route('/:id')
   .get(protect, getOrderById);

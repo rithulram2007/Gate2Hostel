@@ -4,7 +4,7 @@ import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import { parseAmount } from '../utils/money.js';
 import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
-import cloudinary from 'cloudinary';
+import { uploadImage } from '../config/cloudinary.js';
 
 // @desc    Get current user profile
 // @route   GET /api/profile/me
@@ -32,6 +32,11 @@ export const updateProfile = async (req, res, next) => {
   const { name, hostel, block, roomNumber, phone, role } = req.body;
 
   try {
+    if ([[name, 100], [hostel, 50], [block, 20], [roomNumber, 20], [phone, 30]].some(
+      ([value, limit]) => value !== undefined && (typeof value !== 'string' || value.length > limit)
+    ) || (role !== undefined && !['student', 'partner'].includes(role))) {
+      throw new ApiError('Provide valid profile details', 400);
+    }
     const user = await User.findById(req.user.id);
     if (!user) {
       return next(new ApiError('User not found', 404));
@@ -43,7 +48,7 @@ export const updateProfile = async (req, res, next) => {
     if (block) user.block = block;
     if (roomNumber) user.roomNumber = roomNumber;
     if (phone) user.phone = phone;
-    if (role && ['student', 'partner'].includes(role)) {
+    if (role && user.role !== 'admin') {
       user.role = role;
     }
 
@@ -73,33 +78,7 @@ export const updateProfilePhoto = async (req, res, next) => {
       return next(new ApiError('User not found', 404));
     }
 
-    let photoUrl = '';
-
-    // Handle Cloudinary upload if keys are not mocks
-    if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_CLOUD_NAME !== 'mock_cloud_name') {
-      // Buffer upload helper
-      const uploadFromBuffer = () => {
-        return new Promise((resolve, reject) => {
-          const stream = cloudinary.v2.uploader.upload_stream(
-            { folder: 'gate2hostel/profiles' },
-            (error, result) => {
-              if (result) {
-                resolve(result.secure_url);
-              } else {
-                reject(error);
-              }
-            }
-          );
-          stream.end(req.file.buffer);
-        });
-      };
-      
-      photoUrl = await uploadFromBuffer();
-    } else {
-      // Local fallback representation for mock testing (encode as base64 data URI)
-      const base64Image = req.file.buffer.toString('base64');
-      photoUrl = `data:${req.file.mimetype};base64,${base64Image}`;
-    }
+    const { url: photoUrl } = await uploadImage(req.file, 'gate2hostel/profiles');
 
     user.profilePhoto = photoUrl;
     await user.save();
@@ -208,7 +187,7 @@ export const refundSecurityDeposit = async (req, res, next) => {
 export const getPublicProfile = async (req, res, next) => {
   try {
     const user = await User.findById(req.params.userId).select(
-      'name email profilePhoto role hostel block roomNumber averageRating totalReviews totalDeliveries completionRate complaintsCount statusBadge isVerifiedPartner'
+      'name profilePhoto role averageRating totalReviews totalDeliveries completionRate complaintsCount statusBadge isVerifiedPartner'
     );
 
     if (!user) {

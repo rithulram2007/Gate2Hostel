@@ -145,7 +145,7 @@ export const Profile = () => {
                   <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 text-[10px] font-bold uppercase">Verified ✓</span>
                 )}
               </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{displayUser.email}</p>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{isOwnProfile && displayUser.email}</p>
               {displayUser.hostel && (
                 <p className="text-xs text-slate-400 mt-1">
                   {displayUser.hostel}-{displayUser.block} Block, Room {displayUser.roomNumber}

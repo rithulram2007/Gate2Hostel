@@ -4,13 +4,9 @@ import { Types } from 'mongoose';
 import { createTestApi } from './helpers/testApi.js';
 
 async function setup(t) {
-  const { database, request } = await createTestApi(t);
+  const { database, request, registerVerified } = await createTestApi(t);
   const register = async (name) => {
-    const response = await request('/auth/register', {
-      method: 'POST',
-      body: { name, email: name + '@vitstudent.ac.in', password: 'test-password-only' }
-    });
-    assert.equal(response.status, 201);
+    const response = await registerVerified(name);
     return { id: response.body.user._id, token: response.body.accessToken };
   };
   const owner = await register('requester');

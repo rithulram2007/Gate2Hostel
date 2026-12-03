@@ -192,13 +192,17 @@ npm run dev
 | Method | Endpoint | Access | Description |
 |---|---|---|---|
 | **Auth** | | | |
-| `POST` | `/api/auth/register` | Public | Register a new user account |
+| `POST` | `/api/auth/register` | Public | Request campus email verification |
+| `POST` | `/api/auth/verify-email` | Public | Use the emailed link to verify ownership and set a password |
+| `POST` | `/api/auth/resend-verification` | Public | Request another verification link |
+| `POST` | `/api/auth/forgot-password` | Public | Request a password-reset link |
+| `POST` | `/api/auth/reset-password` | Public | Change the password and invalidate existing sessions |
 | `POST` | `/api/auth/login` | Public | Authenticate user & issue tokens |
 | `POST` | `/api/auth/google` | Public | Google Single Sign-On |
-| `POST` | `/api/auth/refresh` | Public | Refresh expired access token |
-| `GET` | `/api/auth/me` | Authenticated | Retrieve authenticated user profile |
+| `POST` | `/api/auth/refresh` | Refresh cookie | Rotate the refresh cookie and issue an access token |
+| `POST` | `/api/auth/logout` | Session | Revoke the current session |
 | **Orders** | | | |
-| `GET` | `/api/orders` | Public / Auth | Paginated orders with search, filter, and sorting |
+| `GET` | `/api/orders` | Authenticated | Paginated order previews with search, filter, and sorting |
 | `POST` | `/api/orders` | Student | Create a new delivery request |
 | `GET` | `/api/orders/:id` | Authenticated | Fetch order details and show the active OTP to the requester |
 | `PUT` | `/api/orders/:id/accept` | Signed-in user other than the requester | Claim an open order |
@@ -207,7 +211,7 @@ npm run dev
 | `PUT` | `/api/orders/:id/deliver` | Assigned partner | Confirm delivery with the OTP. `/complete` remains an alias. |
 | `PUT` | `/api/orders/:id/cancel` | Requester or assigned partner | Cancel or release an order before pickup |
 | **Profile & Wallet** | | | |
-| `GET` | `/api/profile` | Authenticated | Retrieve user profile & wallet balance |
+| `GET` | `/api/profile/me` | Authenticated | Retrieve your own profile and wallet balance |
 | `GET` | `/api/transactions` | Authenticated | Retrieve wallet transaction ledger |
 | **Admin** | | | |
 | `GET` | `/api/admin/stats` | Admin | System dashboard metrics & analytics |
@@ -217,6 +221,12 @@ npm run dev
 ---
 
 ## 🛡️ Security & Production Hardening
+
+- Campus email ownership is required, including for accounts created before verification was introduced. Use **Verify campus email** on the sign-in page. Verification and reset links expire after 30 minutes and can be used once.
+- Set `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_FROM`, `EMAIL_USER`, and `EMAIL_PASS` for an authenticated SMTP relay. A credential-free relay is supported on loopback for local testing. The application uses TLS for a remote relay and builds links from `FRONTEND_URL`.
+- Google sign-in needs matching configured OAuth client IDs on the frontend and backend. Google Workspace proof for the campus domain can establish ownership directly. Eligible addresses without that proof use the campus inbox flow.
+- Set `FRONTEND_URL` to the exact frontend origin. Production requires HTTPS and distinct JWT secrets of at least 32 bytes. Set `TRUST_PROXY_HOPS` only when the API is reachable through that number of trusted reverse proxies.
+- Image uploads accept JPEG, PNG, and WebP up to 5 MB. Production requires Cloudinary credentials. New order attachments are retrieved by the API after a participant check. Previously uploaded public assets retain their existing Cloudinary permissions.
 
 Gate2Hostel incorporates multi-layered defensive security practices:
 

@@ -113,12 +113,14 @@ export const toggleBanUser = async (req, res, next) => {
     }
 
     user.isBanned = !user.isBanned;
+    if (user.isBanned) user.authVersion += 1;
     await user.save();
+    if (user.isBanned) req.io.in('user:' + user.id).disconnectSockets(true);
 
     res.status(200).json({
       success: true,
       message: user.isBanned ? `User ${user.name} has been banned` : `User ${user.name} has been unbanned`,
-      user
+      user: { _id: user._id, isBanned: user.isBanned }
     });
   } catch (error) {
     next(error);

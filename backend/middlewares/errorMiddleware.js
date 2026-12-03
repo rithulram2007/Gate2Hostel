@@ -6,7 +6,12 @@ const errorHandler = (err, req, res, next) => {
   error.statusCode = err.statusCode || 500;
 
   // Log error for developers
-  console.error('Error caught in middleware:', err);
+  if (error.statusCode >= 500) console.error('API error:', err.code || err.name);
+
+  if (err.name === 'MulterError') {
+    error = new ApiError(err.code === 'LIMIT_FILE_SIZE' ? 'Image must be 5 MB or smaller' : 'Invalid image upload fields',
+      err.code === 'LIMIT_FILE_SIZE' ? 413 : 400);
+  }
 
   // Mongoose bad ObjectId
   if (err.name === 'CastError') {
@@ -28,8 +33,7 @@ const errorHandler = (err, req, res, next) => {
 
   res.status(error.statusCode).json({
     success: false,
-    message: error.message || 'Server Error',
-    stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
+    message: error.statusCode === 500 ? 'Internal server error' : error.message
   });
 };
 

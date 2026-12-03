@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import mongoose from 'mongoose';
+import { startMailbox } from './mailbox.js';
 
 async function freePort() {
   const reservation = createServer();
@@ -23,6 +24,7 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
   uri.pathname = '/gate2hostel_test_' + randomUUID().replaceAll('-', '');
   const mongoUri = uri.toString();
   const accessSecret = randomUUID();
+  const mailbox = await startMailbox(t);
 
   const database = await mongoose.createConnection(mongoUri, { serverSelectionTimeoutMS: 3000 }).asPromise();
   let child;
@@ -47,23 +49,30 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
       PORT: String(port),
       MONGO_URI: mongoUri,
       NODE_ENV: 'test',
-      ALLOW_TEST_MOCKS: 'true',
+      EMAIL_HOST: '127.0.0.1',
+      EMAIL_PORT: String(mailbox.port),
+      EMAIL_FROM: 'gate2hostel@example.invalid',
+      EMAIL_USER: '',
+      EMAIL_PASS: '',
+      FRONTEND_URL: 'http://localhost:5173',
+      CLOUDINARY_CLOUD_NAME: '',
       JWT_ACCESS_SECRET: accessSecret,
       JWT_REFRESH_SECRET: randomUUID()
     },
     stdio: 'ignore'
   });
 
-  async function request(path, { method = 'GET', body, token, cookie, key = method === 'POST' ? randomUUID() : null } = {}) {
+  async function request(path, { method = 'GET', body, token, cookie, origin, key = method === 'POST' ? randomUUID() : null } = {}) {
     const response = await fetch(`http://127.0.0.1:${port}/api${path}`, {
       method,
       headers: {
-        ...(body && { 'Content-Type': 'application/json' }),
+        ...(body && !(body instanceof FormData) && { 'Content-Type': 'application/json' }),
+        ...(origin && { Origin: origin }),
         ...(token && { Authorization: `Bearer ${token}` }),
         ...(cookie && { Cookie: cookie }),
         ...(key && { 'Idempotency-Key': key })
       },
-      body: body && JSON.stringify(body),
+      body: body instanceof FormData ? body : body && JSON.stringify(body),
       signal: AbortSignal.timeout(8000)
     });
     return {
@@ -82,5 +91,17 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
   }
   assert.equal(health?.status, 200, `local test API should start (process exit: ${child.exitCode ?? 'running'})`);
 
-  return { database, request, accessSecret };
+  async function registerVerified(name, profile = {}) {
+    const email = name + '@vitstudent.ac.in';
+    const password = 'test-password-only';
+    const post = (route, body) => request(route, { method: 'POST', body });
+    assert.equal((await post('/auth/register', { name, email, ...profile })).status, 202);
+    const token = await mailbox.receive(email, 'verify-email');
+    assert.equal((await post('/auth/verify-email', { token, password })).status, 200);
+    const login = await post('/auth/login', { email, password });
+    assert.equal(login.status, 200);
+    return login;
+  }
+
+  return { database, request, accessSecret, registerVerified, mailbox, url: 'http://127.0.0.1:' + port };
 }

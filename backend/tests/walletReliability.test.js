@@ -4,19 +4,15 @@ import { test } from 'node:test';
 import { Types } from 'mongoose';
 import { createTestApi } from './helpers/testApi.js';
 
-async function register(request, name) {
-  const response = await request('/auth/register', {
-    method: 'POST',
-    body: { name, email: name + '@vitstudent.ac.in', password: 'test-password-only' }
-  });
-  assert.equal(response.status, 201);
+async function register(registerVerified, name) {
+  const response = await registerVerified(name);
   return { id: Types.ObjectId.createFromHexString(response.body.user._id), token: response.body.accessToken };
 }
 
 async function walletFixture(t) {
-  const { request, database } = await createTestApi(t);
-  const owner = await register(request, 'requester');
-  const partner = await register(request, 'partner');
+  const { request, database, registerVerified } = await createTestApi(t);
+  const owner = await register(registerVerified, 'requester');
+  const partner = await register(registerVerified, 'partner');
   const as = (user, path, options = {}) => request(path, { ...options, token: user.token });
   const post = (user, path, body, key) => as(user, path, { method: 'POST', body, key });
   const action = (user, id, path, body) => as(user, '/orders/' + id + '/' + path, { method: 'PUT', body });
@@ -200,8 +196,8 @@ test('standalone MongoDB refuses wallet writes without changing balances', {
   timeout: 40000,
   skip: !process.env.GATE2HOSTEL_TEST_STANDALONE_URI
 }, async (t) => {
-  const { request, database } = await createTestApi(t, process.env.GATE2HOSTEL_TEST_STANDALONE_URI);
-  const user = await register(request, 'standalone_user');
+  const { request, database, registerVerified } = await createTestApi(t, process.env.GATE2HOSTEL_TEST_STANDALONE_URI);
+  const user = await register(registerVerified, 'standalone_user');
   const deposit = await request('/profile/wallet/deposit', { method: 'POST', body: { amount: 20 }, token: user.token });
   assert.equal(deposit.status, 503);
   assert.match(deposit.body.message, /requires? a MongoDB replica set or sharded cluster/);

@@ -65,9 +65,12 @@ const UserSchema = new mongoose.Schema({
     type: Boolean,
     default: false
   },
-  emailVerificationToken: String,
-  resetPasswordToken: String,
-  resetPasswordExpire: Date,
+  emailVerifiedAt: Date,
+  authVersion: { type: Number, default: 0 },
+  emailVerificationToken: { type: String, select: false },
+  emailVerificationExpires: { type: Date, select: false },
+  resetPasswordToken: { type: String, select: false },
+  resetPasswordExpire: { type: Date, select: false },
 
   // Smarter Trust Score & Verified Partner status
   isVerifiedPartner: {
@@ -120,6 +123,9 @@ const UserSchema = new mongoose.Schema({
     default: Date.now
   }
 });
+
+UserSchema.index({ emailVerificationToken: 1 }, { sparse: true });
+UserSchema.index({ resetPasswordToken: 1 }, { sparse: true });
 
 // Encrypt password using bcrypt before saving
 UserSchema.pre('save', async function (next) {

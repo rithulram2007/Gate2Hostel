@@ -4,8 +4,9 @@ import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import { legacyAmount, parseAmount } from '../utils/money.js';
+import { discoveryHostel, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
 import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, requireWalletTransactions, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
-import cloudinary from 'cloudinary';
+import { downloadPrivateImage, uploadImage } from '../config/cloudinary.js';
 
 const OTP_LIFETIME = 30 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
@@ -28,6 +29,8 @@ const newOtp = (previous) => {
 
 const serializeOrder = (order, { owner = false, participant = false } = {}) => {
   const result = order.toObject ? order.toObject() : { ...order };
+  delete result.attachmentMedia;
+  delete result.chatAssignment;
   result.status = normalizeOrderStatus(result.status);
   const isPickedUp = result.status === 'picked_up';
   if (isPickedUp && (owner || participant)) {
@@ -43,7 +46,7 @@ const serializeOrder = (order, { owner = false, participant = false } = {}) => {
 };
 
 const notifyOrder = (io, order, event = 'order_status_change') => {
-  const rooms = [order.id, `user:${order.student}`];
+  const rooms = [`user:${order.student}`];
   if (order.partner) rooms.push(`user:${order.partner}`);
   io.to(rooms).emit(event, { orderId: order.id, status: normalizeOrderStatus(order.status) });
 };
@@ -58,20 +61,6 @@ const requireParticipant = async (orderId, field, userId, select = '') => {
   return order;
 };
 
-const uploadOrderImage = async (file) => {
-  if (!file) return '';
-  if (!process.env.CLOUDINARY_CLOUD_NAME || process.env.CLOUDINARY_CLOUD_NAME === 'mock_cloud_name') {
-    return 'data:' + file.mimetype + ';base64,' + file.buffer.toString('base64');
-  }
-  return new Promise((resolve, reject) => {
-    const stream = cloudinary.v2.uploader.upload_stream({ folder: 'gate2hostel/orders' }, (error, result) => {
-      if (result) resolve(result.secure_url);
-      else reject(error);
-    });
-    stream.end(file.buffer);
-  });
-};
-
 // @desc    Create an order and reserve its reward
 export const createOrder = async (req, res, next) => {
   try {
@@ -81,6 +70,11 @@ export const createOrder = async (req, res, next) => {
     }
     if (typeof specialInstructions !== 'string' || specialInstructions.trim().length > 500) {
       throw new ApiError('Special instructions cannot exceed 500 characters', 400);
+    }
+    const zone = discoveryHostel(dropHostel);
+    if (typeof dropHostel !== 'string' || zone === 'Campus hostel' ||
+        typeof pickupLocation !== 'string' || !pickupLocation.trim() || pickupLocation.length > 150) {
+      throw new ApiError('Choose a campus hostel zone and a valid pickup location', 400);
     }
 
     const reward = parseAmount(rewardAmount, { minimum: 10, label: 'Reward' });
@@ -100,7 +94,7 @@ export const createOrder = async (req, res, next) => {
     if (!result.replayed) {
       req.io.emit('order_created', {
         id: order.id, category: order.category, itemName: order.itemName, pickupLocation: order.pickupLocation,
-        dropHostel: order.dropHostel, rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
+        dropHostel: discoveryHostel(order.dropHostel), rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
       });
     }
     res.status(201).json({
@@ -118,7 +112,7 @@ export const createOrder = async (req, res, next) => {
 const createReservedOrder = async (req, orderFields, request) => {
   // Keep the external upload outside MongoDB's retried callback.
   if (req.file) await new Order(orderFields).validate();
-  const attachmentImage = await uploadOrderImage(req.file);
+  const attachment = req.file ? await uploadImage(req.file, 'gate2hostel/orders', true) : {};
   return walletTransaction(async (session) => {
     const receipt = await findReceipt(request, session);
     if (receipt) return { orderId: receipt.order, replayed: true };
@@ -126,7 +120,7 @@ const createReservedOrder = async (req, orderFields, request) => {
     const wallet = await loadWallet(req.user.id, session);
     applyWalletChange(wallet, -orderFields.rewardAmount);
     await wallet.save({ session });
-    const order = await new Order({ ...orderFields, attachmentImage }).save({ session });
+    const order = await new Order({ ...orderFields, attachmentImage: attachment.url, attachmentMedia: attachment.media }).save({ session });
     await recordWalletEntry({
       user: wallet._id, amount: -order.rewardAmount, type: 'reward_payment', order: order._id,
       description: 'Order Reward Escrow'
@@ -224,7 +218,7 @@ export const getOrders = async (req, res, next) => {
       reward_desc: { rewardAmount: -1, createdAt: -1 },
       reward_asc: { rewardAmount: 1, createdAt: -1 }
     };
-    const sortKey = (sortBy && typeof sortBy === 'string' && SORT_MAP[sortBy]) ? sortBy : 'newest';
+    const sortKey = typeof sortBy === 'string' && Object.hasOwn(SORT_MAP, sortBy) ? sortBy : 'newest';
     const sortObject = SORT_MAP[sortKey];
 
     // Sanitize pagination inputs
@@ -256,7 +250,7 @@ export const getOrders = async (req, res, next) => {
         total,
         totalPages
       },
-      orders: orders.map((order) => serializeOrder(order))
+      orders: orders.map(orderPreview)
     });
   } catch (error) {
     next(error);
@@ -269,7 +263,7 @@ export const getOrders = async (req, res, next) => {
 export const getOrderById = async (req, res, next) => {
   try {
     const order = await Order.findById(req.params.id)
-      .select('+otp')
+      .select('+otp +attachmentMedia')
       .populate('student', 'name phone hostel block roomNumber averageRating totalDeliveries isVerifiedPartner')
       .populate('partner', 'name phone averageRating completionRate totalDeliveries isVerifiedPartner');
 
@@ -280,16 +274,37 @@ export const getOrderById = async (req, res, next) => {
     // Security check: Only the involved student, partner, or admin can inspect accepted orders
     const isOwner = order.student._id.toString() === req.user.id;
     const isPartner = order.partner && order.partner._id.toString() === req.user.id;
-    const isAdmin = req.user.role === 'admin';
-
-    if (order.status !== 'pending' && !isOwner && !isPartner && !isAdmin) {
-      return next(new ApiError('Not authorized to view this order details', 403));
+    if (!isOwner && !isPartner) {
+      if (order.status !== 'pending') return next(new ApiError('Not authorized to view this order', 403));
+      return res.json({ success: true, order: orderPreview(order) });
     }
 
     res.status(200).json({
       success: true,
-      order: serializeOrder(order, { owner: isOwner, participant: isPartner })
+      order: {
+        ...serializeOrder(order, { owner: isOwner, participant: isPartner }),
+        ...(order.attachmentMedia && { hasPrivateAttachment: true })
+      }
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOrderAttachment = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id).select('student partner +attachmentMedia');
+    if (!order?.attachmentMedia) throw new ApiError('Image not found', 404);
+    if (order.student?.toString() !== req.user.id && order.partner?.toString() !== req.user.id) {
+      throw new ApiError('Image is restricted to order participants', 403);
+    }
+    const image = await downloadPrivateImage(order.attachmentMedia);
+    const stillAuthorized = await Order.exists({
+      _id: order._id, attachmentMedia: order.attachmentMedia,
+      $or: [{ student: req.user.id }, { partner: req.user.id }]
+    });
+    if (!stillAuthorized) throw new ApiError('Image is restricted to order participants', 403);
+    res.type(image.type).send(image.body);
   } catch (error) {
     next(error);
   }
@@ -301,7 +316,7 @@ export const acceptOrder = async (req, res, next) => {
     const order = await Order.findOneAndUpdate(
       { _id: req.params.id, status: 'pending', student: { $ne: req.user.id }, partner: null },
       {
-        $set: { partner: req.user.id, status: 'accepted', otpAttempts: 0, updatedAt: new Date() },
+        $set: { partner: req.user.id, status: 'accepted', chatAssignment: crypto.randomUUID(), otpAttempts: 0, updatedAt: new Date() },
         $unset: { otp: '', otpSentAt: '' }
       },
       { new: true }
@@ -471,7 +486,7 @@ const updateCompletionRate = async (partner, emptyRate = 100, session = null) =>
 // @desc    Cancel or release an order before pickup
 export const cancelOrder = async (req, res, next) => {
   try {
-    const order = await Order.findById(req.params.id).select('student partner status');
+    const order = await Order.findById(req.params.id).select('student partner status chatAssignment');
     if (!order) throw new ApiError('Order not found', 404);
     const isStudent = order.student.toString() === req.user.id;
     const isPartner = order.partner?.toString() === req.user.id;
@@ -501,6 +516,7 @@ export const cancelOrder = async (req, res, next) => {
       });
 
       if (!result.replayed) {
+        if (result.order.partner) req.io.in(orderChatRoom(result.order)).socketsLeave(orderChatRoom(result.order));
         notifyOrder(req.io, result.order);
         req.io.emit('order_cancelled', { orderId: result.order.id });
       }
@@ -514,14 +530,14 @@ export const cancelOrder = async (req, res, next) => {
     }
 
     const reopened = await Order.findOneAndUpdate(
-      { _id: order._id, partner: req.user.id, status: 'accepted' },
-      { ...resetCode, $set: { status: 'pending', partner: null, otpAttempts: 0, updatedAt: new Date() } },
+      { _id: order._id, partner: req.user.id, status: 'accepted', chatAssignment: order.chatAssignment ?? null },
+      { $unset: { ...resetCode.$unset, chatAssignment: '' }, $set: { status: 'pending', partner: null, otpAttempts: 0, updatedAt: new Date() } },
       { new: true }
     );
     if (!reopened) throw new ApiError('A delivery run can only be released before pickup', 409);
 
     const partnerRoom = 'user:' + req.user.id;
-    req.io.in(partnerRoom).socketsLeave(reopened.id);
+    req.io.in(orderChatRoom(order)).socketsLeave(orderChatRoom(order));
     await updateCompletionRate(await User.findById(req.user.id), 0);
     notifyOrder(req.io, reopened);
     req.io.to(partnerRoom).emit('order_status_change', { orderId: reopened.id, status: 'pending' });
@@ -530,7 +546,7 @@ export const cancelOrder = async (req, res, next) => {
       category: reopened.category,
       itemName: reopened.itemName,
       pickupLocation: reopened.pickupLocation,
-      dropHostel: reopened.dropHostel,
+      dropHostel: discoveryHostel(reopened.dropHostel),
       rewardAmount: reopened.rewardAmount,
       expectedTime: reopened.expectedTime
     });
@@ -553,8 +569,8 @@ export const getUserOrderHistory = async (req, res, next) => {
       ]
     })
     .select('+otp')
-    .populate('student', 'name email')
-    .populate('partner', 'name email')
+    .populate('student', 'name')
+    .populate('partner', 'name')
     .sort({ createdAt: -1 })
     .lean();
 

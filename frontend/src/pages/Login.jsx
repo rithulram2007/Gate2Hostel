@@ -1,14 +1,12 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { GoogleLogin } from '@react-oauth/google';
+import { GoogleLogin, GoogleOAuthProvider } from '@react-oauth/google';
 import { FiMail, FiLock, FiAlertCircle } from 'react-icons/fi';
-import { MdOutlineSecurity } from 'react-icons/md';
 import AuthLayout from '../layouts/AuthLayout';
 
 const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim();
-const googleEnabled = Boolean(googleClientId && googleClientId !== 'mock_client_id');
-const showTestAccounts = import.meta.env.MODE === 'test';
+const googleEnabled = Boolean(googleClientId?.endsWith('.apps.googleusercontent.com') && !/^(?:your|mock)[_-]/i.test(googleClientId));
 
 export const Login = () => {
   const { login, loginWithGoogle } = useAuth();
@@ -25,7 +23,7 @@ export const Login = () => {
     e.preventDefault();
     setError('');
 
-    if (!email.endsWith('@vitstudent.ac.in')) {
+    if (!email.trim().toLowerCase().endsWith('@vitstudent.ac.in')) {
       setError('Only VIT student emails ending with @vitstudent.ac.in are allowed.');
       return;
     }
@@ -50,21 +48,6 @@ export const Login = () => {
       navigate(from, { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Google Authentication failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Helper mock login for local placement test drives
-  const triggerMockGoogleLogin = async (mockName) => {
-    setError('');
-    setSubmitting(true);
-    try {
-      const mockToken = `mock_token_${mockName.toLowerCase().replace(' ', '_')}`;
-      await loginWithGoogle(mockToken);
-      navigate(from, { replace: true });
-    } catch {
-      setError('Mock login failed.');
     } finally {
       setSubmitting(false);
     }
@@ -130,7 +113,7 @@ export const Login = () => {
           </button>
         </form>
 
-        {(googleEnabled || showTestAccounts) && <div className="relative flex items-center justify-center my-6">
+        {googleEnabled && <div className="relative flex items-center justify-center my-6">
           <div className="border-t border-slate-200 dark:border-slate-800 w-full"></div>
           <span className="absolute bg-white dark:bg-slate-900 px-3 text-xs text-slate-400 font-medium">
             OR
@@ -140,38 +123,23 @@ export const Login = () => {
         <div className="flex flex-col gap-3 justify-center items-center">
           {/* Google OAuth Login Wrapper */}
           {googleEnabled && <div className="w-full flex justify-center">
-            <GoogleLogin
-              onSuccess={handleGoogleSuccess}
-              onError={() => setError('Google Sign In was unsuccessful.')}
-              useOneTap
-              theme="filled_blue"
-              shape="circle"
-              width="320"
-            />
+            <GoogleOAuthProvider clientId={googleClientId}>
+              <GoogleLogin
+                onSuccess={handleGoogleSuccess}
+                onError={() => setError('Google Sign In was unsuccessful.')}
+                useOneTap
+                theme="filled_blue"
+                shape="circle"
+                width="320"
+              />
+            </GoogleOAuthProvider>
           </div>}
 
-          {/* Quick Mock Bypass Options for evaluation */}
-          {showTestAccounts && <div className="w-full mt-2 p-3 bg-indigo-50/50 dark:bg-indigo-950/20 rounded-xl border border-indigo-100/50 dark:border-indigo-900/30 flex flex-col items-center">
-            <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider mb-2 flex items-center gap-1">
-              <MdOutlineSecurity /> Evaluation Bypass Accounts
-            </span>
-            <div className="flex gap-2 w-full">
-              <button
-                type="button"
-                onClick={() => triggerMockGoogleLogin('Rahul Sharma')}
-                className="flex-1 py-1.5 px-2 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 rounded-lg text-xs font-medium transition-all"
-              >
-                Rahul (Student)
-              </button>
-              <button
-                type="button"
-                onClick={() => triggerMockGoogleLogin('Ankit Verma')}
-                className="flex-1 py-1.5 px-2 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 rounded-lg text-xs font-medium transition-all"
-              >
-                Ankit (Partner)
-              </button>
-            </div>
-          </div>}
+        </div>
+
+        <div className="mt-5 flex flex-wrap justify-center gap-4 text-xs text-indigo-600 dark:text-indigo-400">
+          <Link to="/forgot-password">Forgot password?</Link>
+          <Link to="/resend-verification">Verify campus email</Link>
         </div>
 
         <p className="text-center text-slate-500 dark:text-slate-400 text-xs mt-6">

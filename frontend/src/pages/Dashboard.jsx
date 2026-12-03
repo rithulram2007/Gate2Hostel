@@ -415,7 +415,7 @@ export const Dashboard = () => {
               {darkMode ? <FiSun /> : <FiMoon />}
             </button>
             <button
-              onClick={logout}
+              onClick={() => logout().catch(() => setErrorMsg('Could not sign out. Please try again.'))}
               className="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 transition-all flex items-center gap-1 text-xs font-bold"
             >
               <FiLogOut /> Logout

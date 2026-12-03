@@ -56,6 +56,8 @@ const OrderSchema = new mongoose.Schema({
     type: String,
     default: ''
   },
+  attachmentMedia: { type: String, select: false },
+  chatAssignment: String,
   status: {
     type: String,
     enum: ['pending', 'accepted', 'picked_up', 'delivered', 'cancelled', 'delivered_to_hostel', 'completed'],
@@ -84,6 +86,8 @@ OrderSchema.set('toJSON', {
   transform(_order, json) {
     json.status = normalizeOrderStatus(json.status);
     delete json.otp;
+    delete json.attachmentMedia;
+    delete json.chatAssignment;
   }
 });
 

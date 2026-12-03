@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 
 const MessageSchema = new mongoose.Schema({
+  assignment: String,
   order: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Order',

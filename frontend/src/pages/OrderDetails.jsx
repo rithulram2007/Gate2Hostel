@@ -42,6 +42,7 @@ export const OrderDetails = () => {
 
   // Order & Chat States
   const [order, setOrder] = useState(null);
+  const [privateAttachment, setPrivateAttachment] = useState(null);
   const [isComplaintModalOpen, setIsComplaintModalOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [messageText, setMessageText] = useState('');
@@ -67,6 +68,25 @@ export const OrderDetails = () => {
   const chatBottomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const otpExpiresAt = order?.otpExpiresAt;
+  const hasPrivateAttachment = Boolean(order?.hasPrivateAttachment && order._id === orderId);
+
+  useEffect(() => {
+    setPrivateAttachment(null);
+    if (!hasPrivateAttachment) return;
+    let active = true;
+    let imageUrl;
+    axiosPrivate.get(`/orders/${orderId}/attachment`, { responseType: 'blob' }).then(({ data }) => {
+      if (!active) return;
+      imageUrl = URL.createObjectURL(data);
+      setPrivateAttachment(imageUrl);
+    }).catch(() => {
+      if (active) setPrivateAttachment(false);
+    });
+    return () => {
+      active = false;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+    };
+  }, [axiosPrivate, hasPrivateAttachment, orderId]);
 
   useEffect(() => {
     if (!otpExpiresAt) return;
@@ -207,6 +227,7 @@ export const OrderDetails = () => {
       if (changedOrderId === orderId) {
         fetchOrder();
         fetchMessages();
+        socketRef.current?.emit('join_room', orderId);
       }
     });
 
@@ -676,19 +697,22 @@ export const OrderDetails = () => {
                 </div>
               )}
 
-              {order.attachmentImage && (
+              {(order.attachmentImage || privateAttachment) && (
                 <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                   <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1">
                     <FiImage /> Attached Reference Image
                   </span>
                   <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 max-h-64 flex justify-center bg-slate-900">
                     <img
-                      src={order.attachmentImage}
+                      src={privateAttachment || order.attachmentImage}
                       alt="Order attachment"
                       className="object-contain w-full h-full max-h-64"
                     />
                   </div>
                 </div>
+              )}
+              {hasPrivateAttachment && privateAttachment === false && (
+                <p className="text-xs text-slate-500">The attachment is temporarily unavailable.</p>
               )}
             </div>
 

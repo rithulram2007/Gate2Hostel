@@ -1,6 +1,8 @@
 import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { api, axiosPrivate } from '../services/api';
 
+const withSessionLock = (work) => navigator.locks?.request('gate2hostel-session', work) ?? work();
+
 export const AuthContext = createContext({});
 
 export const AuthProvider = ({ children }) => {
@@ -22,7 +24,7 @@ export const AuthProvider = ({ children }) => {
       return pendingRefresh.current.request;
     }
 
-    const request = api.post('/auth/refresh', {}, { withCredentials: true })
+    const request = withSessionLock(() => api.post('/auth/refresh', {}, { withCredentials: true }))
       .then(({ data }) => {
         if (sessionVersion.current !== version) {
           throw new Error('Session changed while refreshing');
@@ -106,7 +108,7 @@ export const AuthProvider = ({ children }) => {
     const version = ++sessionVersion.current;
     setLoading(true);
     try {
-      const { data } = await api.post(path, credentials, { withCredentials: true });
+      const { data } = await withSessionLock(() => api.post(path, credentials, { withCredentials: true }));
       if (sessionVersion.current === version) {
         updateAccessToken(data.accessToken);
         setUser(data.user);
@@ -119,13 +121,15 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     const version = ++sessionVersion.current;
-    updateAccessToken(null);
-    setUser(null);
-    setLoading(true);
     try {
-      await api.post('/auth/logout', {}, { withCredentials: true });
-    } catch (error) {
-      console.error('Logout request failed', error.response?.status);
+      await withSessionLock(() => api.post('/auth/logout', {}, {
+        withCredentials: true,
+        ...(tokenRef.current && { headers: { Authorization: `Bearer ${tokenRef.current}` } })
+      }));
+      if (sessionVersion.current === version) {
+        updateAccessToken(null);
+        setUser(null);
+      }
     } finally {
       if (sessionVersion.current === version) setLoading(false);
     }
@@ -137,7 +141,7 @@ export const AuthProvider = ({ children }) => {
     loading,
     login: (email, password) => startSession('/auth/login', { email, password }),
     loginWithGoogle: (idToken) => startSession('/auth/google', { idToken }),
-    register: (userData) => startSession('/auth/register', userData),
+    register: async (userData) => (await api.post('/auth/register', userData)).data,
     logout,
     updateUserInfo: setUser
   };

@@ -6,17 +6,15 @@ import { clearRefreshTokenCookie, sendRefreshTokenCookie } from '../utils/jwt.js
 import { createTestApi } from './helpers/testApi.js';
 
 test('auth keeps the same user ID through login, order permissions, refresh and logout', { timeout: 25000 }, async (t) => {
-  const { request, accessSecret } = await createTestApi(t);
+  const { request, accessSecret, registerVerified } = await createTestApi(t);
   const post = (path, body, options) => request(path, { method: 'POST', body, ...options });
-  const register = (name) => post('/auth/register', {
-    name, email: `${name}@vitstudent.ac.in`, password: 'test-password-only'
-  });
+  const register = registerVerified;
 
   const student = await register('requester');
   const partner = await register('partner');
   const other = await register('other');
   for (const user of [student, partner, other]) {
-    assert.equal(user.status, 201);
+    assert.equal(user.status, 200);
     assert.match(user.body.user._id, /^[a-f0-9]{24}$/);
     assert.equal(user.body.user._id, user.body.user.id);
   }
@@ -57,19 +55,20 @@ test('auth keeps the same user ID through login, order permissions, refresh and 
   assert.equal((await request(`/chat/${orderId}`, studentAuth)).body.messages.length, 1);
   assert.equal((await request(`/chat/${orderId}`, { token: other.body.accessToken })).status, 403);
 
-  const google = await post('/auth/google', { idToken: 'mock_token_google_test' });
-  assert.equal(google.status, 200);
-  assert.equal((await request('/profile/me', { token: google.body.accessToken })).body.user._id, google.body.user._id);
+  assert.equal((await post('/auth/google', { idToken: 'mock_token_google_test' })).status, 400);
 
   const cookie = studentLogin.cookie.split(';', 1)[0];
   assert.match(studentLogin.cookie, /HttpOnly/i);
-  const expired = jwt.sign({ id: studentId }, accessSecret, { expiresIn: -1 });
+  const { iat, exp, ...claims } = jwt.decode(studentLogin.body.accessToken);
+  const expired = jwt.sign(claims, accessSecret, { expiresIn: -1 });
   assert.equal((await request('/profile/me', { token: expired })).status, 401);
   const refreshed = await post('/auth/refresh', {}, { cookie });
   assert.equal(refreshed.status, 200);
   assert.equal((await request('/profile/me', { token: refreshed.body.accessToken })).body.user._id, studentId);
 
-  const logout = await post('/auth/logout', {}, { cookie });
+  const rotatedCookie = refreshed.cookie.split(';', 1)[0];
+  assert.notEqual(rotatedCookie, cookie);
+  const logout = await post('/auth/logout', {}, { cookie: rotatedCookie });
   assert.equal(logout.status, 200);
   assert.match(logout.cookie, /^refreshToken=;/);
   assert.match(logout.cookie, /SameSite=Lax/i);
@@ -85,10 +84,11 @@ test('logout clears the production cookie with the same attributes used to set i
   });
 
   const res = { cookie: t.mock.fn(), clearCookie: t.mock.fn() };
-  sendRefreshTokenCookie(res, 'test-token');
+  const cookieToken = jwt.sign({ exp: Math.floor(Date.now() / 1000) + 3600 }, 'synthetic-test-secret');
+  sendRefreshTokenCookie(res, cookieToken);
   clearRefreshTokenCookie(res);
-  const [setName, , { maxAge, ...setOptions }] = res.cookie.mock.calls[0].arguments;
-  assert.ok(maxAge > 0);
+  const [setName, , { expires, ...setOptions }] = res.cookie.mock.calls[0].arguments;
+  assert.ok(expires > new Date());
   assert.deepEqual(setOptions, { httpOnly: true, secure: true, sameSite: 'none' });
   assert.deepEqual(res.clearCookie.mock.calls[0].arguments, [setName, setOptions]);
 });

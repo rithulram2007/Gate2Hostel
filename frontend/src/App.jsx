@@ -12,6 +12,7 @@ import Profile from './pages/Profile';
 import OrderDetails from './pages/OrderDetails';
 import Admin from './pages/Admin';
 import NotFound from './pages/NotFound';
+import AccountRecovery from './pages/AccountRecovery';
 
 function App() {
   const { user } = useAuth();
@@ -21,6 +22,9 @@ function App() {
       <Routes>
         {/* Public Landing Page */}
         <Route path="/" element={<Home />} />
+        {['/verify-email', '/resend-verification', '/forgot-password', '/reset-password'].map((path) => (
+          <Route key={path} path={path} element={<AccountRecovery key={path} />} />
+        ))}
 
         {/* Guest Routes - Redirect to dashboard if logged in */}
         <Route 

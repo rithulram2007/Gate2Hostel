@@ -1,5 +1,6 @@
 import Complaint from '../models/Complaint.js';
 import User from '../models/User.js';
+import Order from '../models/Order.js';
 import ApiError from '../utils/apiError.js';
 
 // @desc    File a complaint against another user
@@ -8,14 +9,22 @@ import ApiError from '../utils/apiError.js';
 export const fileComplaint = async (req, res, next) => {
   const { reportedUserId, orderId, reason } = req.body;
 
-  if (!reportedUserId || !reason) {
-    return next(new ApiError('Reported user and reason are required', 400));
+  if (typeof reportedUserId !== 'string' || !/^[a-f\d]{24}$/i.test(reportedUserId) ||
+      typeof reason !== 'string' || !reason.trim() || reason.trim().length > 500 ||
+      (orderId && (typeof orderId !== 'string' || !/^[a-f\d]{24}$/i.test(orderId)))) {
+    return next(new ApiError('Provide a valid reported user and a reason of up to 500 characters', 400));
   }
 
   try {
     // Prevent self-reporting
-    if (reportedUserId === req.user.id) {
+    if (reportedUserId.toLowerCase() === req.user.id) {
       return next(new ApiError('You cannot file a complaint against yourself', 400));
+    }
+
+    if (orderId) {
+      const participants = [req.user.id, reportedUserId];
+      const sharedOrder = await Order.exists({ _id: orderId, student: { $in: participants }, partner: { $in: participants } });
+      if (!sharedOrder) return next(new ApiError('This report must concern an order shared with the reported user', 403));
     }
 
     const reportedUser = await User.findById(reportedUserId);
@@ -27,7 +36,7 @@ export const fileComplaint = async (req, res, next) => {
       reporter: req.user.id,
       reportedUser: reportedUserId,
       order: orderId || null,
-      reason
+      reason: reason.trim()
     });
 
     // Increment complaints count on reported user
