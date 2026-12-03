@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  html { color-scheme: light; }
+  html.dark { color-scheme: dark; }
+  body:has(dialog[open]) { overflow: hidden; }
+
   body {
     @apply transition-colors duration-300 font-sans;
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
@@ -75,4 +79,41 @@
   background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
+}
+
+@layer components {
+  .auth-field {
+    --auth-field-bg: #f8fafc;
+    --auth-field-text: #0f172a;
+    @apply w-full min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-3 py-3 text-base text-slate-900 placeholder:text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:placeholder:text-slate-400;
+  }
+
+  .dark .auth-field {
+    --auth-field-bg: #1e293b;
+    --auth-field-text: #f1f5f9;
+  }
+
+  .auth-field:focus-visible {
+    @apply border-indigo-500 outline outline-2 outline-offset-2 outline-indigo-600 dark:outline-indigo-400;
+  }
+
+  .auth-field:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px var(--auth-field-bg) inset;
+    -webkit-text-fill-color: var(--auth-field-text);
+    caret-color: var(--auth-field-text);
+  }
+
+  .auth-field:autofill {
+    box-shadow: 0 0 0 1000px var(--auth-field-bg) inset;
+    color: var(--auth-field-text);
+  }
+}
+
+:is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+.dark :is(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline-color: #a5b4fc;
 }

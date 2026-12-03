@@ -45,11 +45,12 @@ export const Register = () => {
 
   return (
     <AuthLayout>
-      <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/50 dark:border-slate-800/50 p-8 shadow-xl transition-all duration-300">
-        <h2 className="text-2xl font-bold text-slate-800 dark:text-white mb-5">Create Account</h2>
+      <div className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-md rounded-2xl border border-slate-200/50 dark:border-slate-800/50 p-4 sm:p-8 shadow-xl transition-all duration-300">
+        <h1 className="text-2xl font-bold text-slate-800 dark:text-white mb-5">Create your account</h1>
+        <p className="mb-5 text-sm text-slate-600 dark:text-slate-300">Use your VIT student email. We will send a link to verify your email and set your password.</p>
 
         {error && (
-          <div className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-lg border border-red-200/50 dark:border-red-900/30 text-sm mb-5">
+          <div role="alert" className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-lg border border-red-200/50 dark:border-red-900/30 text-sm mb-5">
             <FiAlertCircle className="flex-shrink-0 text-base" />
             <span>{error}</span>
           </div>
@@ -57,10 +58,10 @@ export const Register = () => {
 
         {notice && <p role="status" className="mb-4 text-sm text-emerald-700 dark:text-emerald-300">{notice}. Set your password from that link.</p>}
 
-        <form onSubmit={handleSubmit} className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
+        <form onSubmit={handleSubmit} className="space-y-4">
           {/* Name */}
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+            <label htmlFor="register-name" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
               Full Name
             </label>
             <div className="relative">
@@ -69,20 +70,20 @@ export const Register = () => {
               </span>
               <input
                 type="text"
-                name="name"
+                id="register-name" name="name" autoComplete="name"
                 required
                 value={formData.name}
                 onChange={handleChange}
                 placeholder="Rahul Sharma"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field pl-10"
               />
             </div>
           </div>
 
           {/* Email */}
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-              VIT Email
+            <label htmlFor="register-email" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+              VIT student email
             </label>
             <div className="relative">
               <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 pointer-events-none">
@@ -90,19 +91,19 @@ export const Register = () => {
               </span>
               <input
                 type="email"
-                name="email"
+                id="register-email" name="email" autoComplete="email"
                 required
                 value={formData.email}
                 onChange={handleChange}
                 placeholder="rahul.sharma2023@vitstudent.ac.in"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field pl-10"
               />
             </div>
           </div>
 
           {/* Phone */}
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+            <label htmlFor="register-phone" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
               Phone Number
             </label>
             <div className="relative">
@@ -111,27 +112,27 @@ export const Register = () => {
               </span>
               <input
                 type="tel"
-                name="phone"
+                id="register-phone" name="phone" autoComplete="tel"
                 required
                 value={formData.phone}
                 onChange={handleChange}
                 placeholder="9876543210"
-                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field pl-10"
               />
             </div>
           </div>
 
           {/* Hostel Address Grid */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-3 [&>div:first-child]:col-span-2 sm:grid-cols-3 sm:[&>div:first-child]:col-span-1">
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="register-hostel" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                 Hostel
               </label>
               <select
-                name="hostel"
+                id="register-hostel" name="hostel"
                 value={formData.hostel}
                 onChange={handleChange}
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field "
               >
                 <option value="MH">Men's Hostel (MH)</option>
                 <option value="LH">Ladies' Hostel (LH)</option>
@@ -139,14 +140,14 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="register-block" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                 Block
               </label>
               <select
-                name="block"
+                id="register-block" name="block"
                 value={formData.block}
                 onChange={handleChange}
-                className="w-full px-3 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field "
               >
                 {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S', 'T'].map((blk) => (
                   <option key={blk} value={blk}>{blk} Block</option>
@@ -155,8 +156,8 @@ export const Register = () => {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-                Room No
+              <label htmlFor="register-roomNumber" className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                Room number
               </label>
               <div className="relative">
                 <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400 pointer-events-none">
@@ -164,12 +165,12 @@ export const Register = () => {
                 </span>
                 <input
                   type="text"
-                  name="roomNumber"
+                  id="register-roomNumber" name="roomNumber"
                   required
                   value={formData.roomNumber}
                   onChange={handleChange}
                   placeholder="302"
-                  className="w-full pl-8 pr-3 py-2.5 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                  className="auth-field pl-8"
                 />
               </div>
             </div>

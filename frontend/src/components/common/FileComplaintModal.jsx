@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FiX, FiAlertTriangle, FiCheckCircle, FiAlertCircle, FiShield } from 'react-icons/fi';
 import { useAxiosPrivate } from '../../hooks/useAxiosPrivate';
+import Modal from './Modal';
 
 export const FileComplaintModal = ({
   isOpen,
@@ -77,15 +78,8 @@ export const FileComplaintModal = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
-      />
-
-      {/* Modal Box */}
-      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/50 dark:border-slate-800/50 w-full max-w-lg relative z-10 shadow-2xl p-6 sm:p-7 overflow-hidden space-y-5">
+    <Modal labelledBy="file-complaint-title" onClose={onClose}>
+      <div className="p-4 sm:p-6 space-y-4">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -93,16 +87,16 @@ export const FileComplaintModal = ({
               <FiAlertTriangle />
             </div>
             <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              <h2 id="file-complaint-title" className="text-base font-extrabold text-slate-900 dark:text-white">
                 File a Complaint
-              </h3>
+              </h2>
               <p className="text-[10px] text-slate-400">
-                Reports are audited directly by campus administration
+                Your report is sent to the app’s administrators.
               </p>
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button" aria-label="Close complaint form" onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <FiX className="text-lg" />
@@ -132,7 +126,7 @@ export const FileComplaintModal = ({
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-650 dark:text-red-400 p-3.5 rounded-xl border border-red-200/50 dark:border-red-900/30 text-xs">
+          <div role="alert" className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-650 dark:text-red-400 p-3.5 rounded-xl border border-red-200/50 dark:border-red-900/30 text-xs">
             <FiAlertCircle className="flex-shrink-0 text-base" />
             <span>{error}</span>
           </div>
@@ -148,19 +142,19 @@ export const FileComplaintModal = ({
         {/* Complaint Form */}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest mb-2">
+            <span id="complaint-category-label" className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-2">
               Issue Category
-            </label>
-            <div className="flex flex-wrap gap-1.5">
+            </span>
+            <div role="group" aria-labelledby="complaint-category-label" className="flex flex-wrap gap-1.5">
               {categories.map((cat) => (
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  aria-pressed={category === cat} onClick={() => setCategory(cat)}
                   className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${
                     category === cat
                       ? 'bg-red-600 text-white shadow-md shadow-red-600/15'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   {cat}
@@ -170,10 +164,10 @@ export const FileComplaintModal = ({
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest mb-1.5">
+            <label htmlFor="complaint-details" className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest mb-1.5">
               Detailed Description
             </label>
-            <textarea
+            <textarea id="complaint-details"
               rows="4"
               required
               value={description}
@@ -211,7 +205,7 @@ export const FileComplaintModal = ({
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };
 

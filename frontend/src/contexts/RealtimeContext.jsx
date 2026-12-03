@@ -1,8 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from '../hooks/useAuth';
 
-const RealtimeContext = createContext(null);
+import { RealtimeContext } from './appContexts';
 const socketUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/api\/?$/, '');
 
 export function RealtimeProvider({ children }) {
@@ -25,5 +25,3 @@ export function RealtimeProvider({ children }) {
 
   return <RealtimeContext.Provider value={socket}>{children}</RealtimeContext.Provider>;
 }
-
-export const useRealtime = () => useContext(RealtimeContext);

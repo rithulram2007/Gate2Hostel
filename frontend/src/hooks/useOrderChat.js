@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAxiosPrivate } from './useAxiosPrivate';
-import { useRealtime } from '../contexts/RealtimeContext';
+import { useRealtime } from '../contexts/appContexts';
 
 const chronological = (left, right) => left.createdAt.localeCompare(right.createdAt) || left._id.localeCompare(right._id);
 

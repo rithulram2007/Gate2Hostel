@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAxiosPrivate } from '../../hooks/useAxiosPrivate';
 import { 
@@ -9,7 +9,6 @@ import {
   FiRotateCcw, 
   FiRefreshCw, 
   FiAlertCircle, 
-  FiCheckCircle, 
   FiChevronLeft, 
   FiChevronRight,
   FiClock,
@@ -18,9 +17,10 @@ import {
 
 const FILTER_TABS = [
   { id: 'all', label: 'All' },
-  { id: 'deposit', label: 'Deposits' },
+  { id: 'deposit', label: 'Top-ups' },
   { id: 'rewards', label: 'Rewards' },
-  { id: 'security', label: 'Security Deposits' }
+  { id: 'security', label: 'Partner deposits' },
+  { id: 'refunds', label: 'Refunds' }
 ];
 
 export const TransactionHistory = ({ refreshTrigger = 0 }) => {
@@ -31,8 +31,12 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const request = useRef(null);
 
   const fetchTransactions = useCallback(async (pageToLoad = 1, filterType = 'all') => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError(null);
 
@@ -45,46 +49,31 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
       if (filterType === 'deposit') {
         params.type = 'deposit';
       } else if (filterType === 'rewards') {
-        params.type = 'reward_payment,reward_received,deposit_refund';
+        params.type = 'reward_payment,reward_received';
       } else if (filterType === 'security') {
-        params.type = 'security_deposit,deposit_refund';
+        params.type = 'security_deposit';
+      } else if (filterType === 'refunds') {
+        params.type = 'deposit_refund';
       }
 
-      const response = await axiosPrivate.get('/transactions', { params });
-      let dataList = response.data?.transactions || [];
-
-      // Refine dual-semantic deposit_refund on client side based on description/amount
-      if (filterType === 'rewards') {
-        dataList = dataList.filter((tx) => {
-          if (tx.type !== 'deposit_refund') return true;
-          const desc = (tx.description || '').toLowerCase();
-          const isSecurity = desc.includes('security') || (!tx.order && Math.abs(tx.amount) === 500);
-          return !isSecurity;
-        });
-      } else if (filterType === 'security') {
-        dataList = dataList.filter((tx) => {
-          if (tx.type !== 'deposit_refund') return true;
-          const desc = (tx.description || '').toLowerCase();
-          const isSecurity = desc.includes('security') || (!tx.order && Math.abs(tx.amount) === 500);
-          return isSecurity;
-        });
-      }
-
-      setTransactions(dataList);
+      const response = await axiosPrivate.get('/transactions', { params, signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setTransactions(response.data?.transactions || []);
       if (response.data?.pagination) {
         setPagination(response.data.pagination);
       }
     } catch (err) {
-      console.error('Failed to load transaction history:', err);
+      if (controller.signal.aborted) return;
       setError(err.response?.data?.message || 'Unable to load transaction records. Please try again.');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
   }, [axiosPrivate]);
 
   // Fetch when page, filter, or external refreshTrigger updates
   useEffect(() => {
     fetchTransactions(currentPage, activeFilter);
+    return () => request.current?.abort();
   }, [fetchTransactions, currentPage, activeFilter, refreshTrigger]);
 
   const handleFilterChange = (filterId) => {
@@ -108,36 +97,32 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
       case 'deposit':
         return {
           label: desc || 'Wallet Top-up',
-          badge: 'Deposit',
+          badge: 'Top-up credit',
           isCredit: true,
-          colorClass: 'emerald',
           badgeBg: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/40',
           icon: <FiArrowDownLeft className="text-emerald-600 dark:text-emerald-400" />
         };
       case 'reward_received':
         return {
           label: desc || 'Delivery Reward Received',
-          badge: 'Reward Payout',
+          badge: 'Reward credit',
           isCredit: true,
-          colorClass: 'emerald',
           badgeBg: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800/40',
           icon: <FiGift className="text-emerald-600 dark:text-emerald-400" />
         };
       case 'reward_payment':
         return {
-          label: desc || 'Order Reward Escrow',
-          badge: 'Reward Escrow',
+          label: 'Reward reserved for an order',
+          badge: 'Reserved reward',
           isCredit: false,
-          colorClass: 'slate',
           badgeBg: 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800/40',
           icon: <FiArrowUpRight className="text-indigo-600 dark:text-indigo-400" />
         };
       case 'security_deposit':
         return {
           label: desc || 'Partner Security Deposit',
-          badge: 'Security Deposit',
+          badge: 'Deposit debit',
           isCredit: false,
-          colorClass: 'purple',
           badgeBg: 'bg-purple-50 text-purple-700 dark:bg-purple-950/40 dark:text-purple-400 border-purple-200 dark:border-purple-800/40',
           icon: <FiShield className="text-purple-600 dark:text-purple-400" />
         };
@@ -146,16 +131,14 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
           label: desc || (isSecurityRefund ? 'Security Deposit Refund' : 'Order Reward Refund'),
           badge: isSecurityRefund ? 'Deposit Refund' : 'Reward Refund',
           isCredit: true,
-          colorClass: 'blue',
           badgeBg: 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-400 border-blue-200 dark:border-blue-800/40',
           icon: <FiRotateCcw className="text-blue-600 dark:text-blue-400" />
         };
       case 'withdrawal':
         return {
           label: desc || 'Wallet Withdrawal',
-          badge: 'Withdrawal',
+          badge: 'Withdrawal debit',
           isCredit: false,
-          colorClass: 'slate',
           badgeBg: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700',
           icon: <FiArrowUpRight className="text-slate-600 dark:text-slate-400" />
         };
@@ -164,7 +147,6 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
           label: desc || 'Transaction',
           badge: 'Other',
           isCredit: tx.amount >= 0,
-          colorClass: tx.amount >= 0 ? 'emerald' : 'slate',
           badgeBg: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border-slate-300 dark:border-slate-700',
           icon: <FiClock className="text-slate-500" />
         };
@@ -199,18 +181,18 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
   };
 
   return (
-    <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-5">
+    <section id="transactions" tabIndex={-1} aria-labelledby="transaction-title" className="scroll-mt-40 p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-4">
       {/* Header and Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-2 border-b border-slate-100 dark:border-slate-800/80">
         <div>
-          <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
-            <span>Financial Transaction History</span>
+          <h3 id="transaction-title" className="font-bold text-lg text-slate-800 dark:text-white flex flex-wrap items-center gap-2">
+            <span>Wallet transactions</span>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {pagination.total} records
             </span>
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Audit ledger of wallet top-ups, order reward escrows, payouts, and deposit refunds
+            See simulated top-ups, reserved rewards, payouts and refunds.
           </p>
         </div>
 
@@ -227,8 +209,8 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
       </div>
 
       {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-        <span className="text-xs font-bold text-slate-400 dark:text-slate-500 mr-1 flex items-center gap-1">
+      <div role="group" aria-label="Filter wallet transactions" className="flex flex-wrap items-center gap-2 pt-1">
+        <span className="text-xs font-bold text-slate-600 dark:text-slate-400 mr-1 flex items-center gap-1">
           <FiFilter className="w-3 h-3" /> Filter:
         </span>
         {FILTER_TABS.map((tab) => {
@@ -237,6 +219,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
             <button
               key={tab.id}
               type="button"
+              aria-pressed={isActive}
               onClick={() => handleFilterChange(tab.id)}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
                 isActive
@@ -257,12 +240,12 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
           {[1, 2, 3].map((n) => (
             <div
               key={n}
-              className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-850/60 border border-slate-100 dark:border-slate-800 animate-pulse flex items-center justify-between"
+              className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-100 dark:border-slate-800 animate-pulse flex items-center justify-between"
             >
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-slate-200 dark:bg-slate-800" />
                 <div className="space-y-2">
-                  <div className="w-36 h-3.5 bg-slate-200 dark:bg-slate-800 rounded" />
+                  <div className="w-20 sm:w-36 h-3.5 bg-slate-200 dark:bg-slate-800 rounded" />
                   <div className="w-24 h-2.5 bg-slate-200 dark:bg-slate-800 rounded" />
                 </div>
               </div>
@@ -285,7 +268,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
         </div>
       ) : transactions.length === 0 ? (
         /* Empty State */
-        <div className="p-8 rounded-2xl bg-slate-50/70 dark:bg-slate-850/40 border border-slate-100 dark:border-slate-800/80 text-center space-y-2.5">
+        <div className="p-8 rounded-2xl bg-slate-50/70 dark:bg-slate-950/40 border border-slate-100 dark:border-slate-800/80 text-center space-y-2.5">
           <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto text-xl">
             <FiClock />
           </div>
@@ -296,7 +279,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
           </h4>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
             {activeFilter === 'all'
-              ? 'Your wallet top-ups, order reward escrows, completed deliveries, and refunds will be securely recorded here.'
+              ? 'Your simulated wallet top-ups, reserved rewards, completed deliveries, and refunds will be securely recorded here.'
               : 'There are currently no transaction entries matching the selected filter criteria.'}
           </p>
           {activeFilter !== 'all' && (
@@ -305,7 +288,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
               onClick={() => handleFilterChange('all')}
               className="mt-1 px-3.5 py-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/40 rounded-xl transition-all"
             >
-              Reset to All Transactions
+              Show all transactions
             </button>
           )}
         </div>
@@ -319,17 +302,17 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
             return (
               <div
                 key={tx._id}
-                className="p-3.5 sm:p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-850/50 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 border border-slate-100 dark:border-slate-800/70 transition-all flex items-center justify-between gap-3"
+                className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-2 sm:gap-4"
               >
                 {/* Left side: Icon, Description, Date/Time */}
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-center text-lg flex-shrink-0 shadow-sm">
+                <div className="flex items-start gap-2 sm:gap-3 min-w-0">
+                  <div className="hidden sm:flex w-9 h-9 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/60 dark:border-slate-700/60 items-center justify-center text-lg shrink-0">
                     {meta.icon}
                   </div>
 
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 truncate">
+                      <span className="font-bold text-xs sm:text-sm text-slate-800 dark:text-slate-100 break-words">
                         {meta.label}
                       </span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.badgeBg}`}>
@@ -337,7 +320,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 flex-wrap">
+                    <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400 mt-0.5 flex-wrap">
                       <span>{formatDate(tx.createdAt)}</span>
                       <span>•</span>
                       <span>{formatTime(tx.createdAt)}</span>
@@ -361,17 +344,16 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
                 <div className="text-right flex-shrink-0">
                   <div
                     className={`font-black text-sm sm:text-base ${
-                      meta.isCredit
-                        ? 'text-emerald-600 dark:text-emerald-400'
+                      tx.type === 'deposit_refund'
+                        ? 'text-blue-800 dark:text-blue-300'
+                        : meta.isCredit
+                        ? 'text-emerald-800 dark:text-emerald-300'
                         : 'text-slate-800 dark:text-slate-200'
                     }`}
                   >
                     {meta.isCredit ? `+₹${normalizedAmount}` : `-₹${normalizedAmount}`}
                   </div>
-                  <div className="text-[10px] uppercase font-bold tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center justify-end gap-1 mt-0.5">
-                    <FiCheckCircle className="w-2.5 h-2.5" />
-                    <span>{tx.status || 'success'}</span>
-                  </div>
+                  {tx.status && tx.status !== "success" && <p className="text-xs capitalize text-slate-600 dark:text-slate-300">{tx.status}</p>}
                 </div>
               </div>
             );
@@ -381,7 +363,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
 
       {/* Pagination Controls */}
       {pagination.totalPages > 1 && (
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap gap-2 items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
           <div>
             Page <span className="font-bold text-slate-700 dark:text-slate-300">{pagination.page}</span> of{' '}
             <span className="font-bold text-slate-700 dark:text-slate-300">{pagination.totalPages}</span>
@@ -410,7 +392,7 @@ export const TransactionHistory = ({ refreshTrigger = 0 }) => {
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 };
 

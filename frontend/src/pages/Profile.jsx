@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { useTheme } from '../contexts/ThemeContext';
+import { useTheme } from '../contexts/appContexts';
 import useAxiosPrivate from '../hooks/useAxiosPrivate';
 import { FiStar, FiShield, FiEdit3, FiSave, FiArrowLeft, FiSun, FiMoon, FiAlertCircle, FiAlertTriangle } from 'react-icons/fi';
 import FileComplaintModal from '../components/common/FileComplaintModal';
@@ -9,7 +9,7 @@ import ReviewCard from '../components/reviews/ReviewCard';
 
 export const Profile = () => {
   const { userId } = useParams();
-  const { user, updateUserInfo, logout } = useAuth();
+  const { user, updateUserInfo } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
   const axiosPrivate = useAxiosPrivate();
 
@@ -95,12 +95,15 @@ export const Profile = () => {
   const displayUser = profileData || user;
   if (!displayUser) return null;
 
-  const trustScore = (
-    ((displayUser.averageRating || 5) / 5) * 40 +
+  const rating = displayUser.totalReviews > 0 ? displayUser.averageRating.toFixed(1) : 'No reviews';
+  const hasCompletion = displayUser.totalDeliveries > 0 || (displayUser.completionRate >= 0 && displayUser.completionRate < 100);
+  const completion = hasCompletion ? displayUser.completionRate + "%" : "No data";
+  const trustScore = displayUser.totalReviews > 0 && hasCompletion ? Math.round(
+    (displayUser.averageRating / 5) * 40 +
     (Math.min(displayUser.totalDeliveries || 0, 50) / 50) * 30 +
-    ((displayUser.completionRate || 100) / 100) * 20 +
-    (displayUser.complaintsCount === 0 ? 10 : Math.max(0, 10 - displayUser.complaintsCount * 2))
-  ).toFixed(0);
+    (displayUser.completionRate / 100) * 20 +
+    Math.max(0, 10 - (displayUser.complaintsCount || 0) * 2)
+  ) : null;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 transition-colors font-sans">
@@ -111,14 +114,14 @@ export const Profile = () => {
             <FiArrowLeft /> Back to Dashboard
           </Link>
           <div className="flex items-center gap-3">
-            <button onClick={toggleTheme} className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 transition-all">
+            <button onClick={toggleTheme} aria-label={darkMode ? "Use light theme" : "Use dark theme"} className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 transition-all">
               {darkMode ? <FiSun /> : <FiMoon />}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-6 py-8 space-y-8">
+      <main className="max-w-4xl mx-auto px-3 sm:px-6 py-6 space-y-5">
         {error && (
           <div className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-600 p-3 rounded-xl text-sm">
             <FiAlertCircle /> {error}
@@ -131,21 +134,21 @@ export const Profile = () => {
         )}
 
         {/* Profile Card */}
-        <div className="p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl">
+        <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl">
           <div className="flex flex-col sm:flex-row items-center gap-6">
             <img
               src={displayUser.profilePhoto || `https://api.dicebear.com/7.x/initials/svg?seed=${displayUser.name}`}
               alt="Avatar"
               className="w-24 h-24 rounded-3xl object-cover border-2 border-slate-200 dark:border-slate-800 shadow-lg"
             />
-            <div className="text-center sm:text-left flex-grow">
-              <h1 className="text-2xl font-black text-slate-900 dark:text-white flex items-center gap-2 justify-center sm:justify-start">
+            <div className="min-w-0 text-center sm:text-left flex-grow">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex flex-wrap items-center gap-2 justify-center sm:justify-start break-words">
                 {displayUser.name}
                 {displayUser.isVerifiedPartner && (
                   <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 text-[10px] font-bold uppercase">Verified ✓</span>
                 )}
               </h1>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{isOwnProfile && displayUser.email}</p>
+              <p className="break-all text-sm text-slate-600 dark:text-slate-400 mt-1">{isOwnProfile && displayUser.email}</p>
               {displayUser.hostel && (
                 <p className="text-xs text-slate-400 mt-1">
                   {displayUser.hostel}-{displayUser.block} Block, Room {displayUser.roomNumber}
@@ -170,23 +173,23 @@ export const Profile = () => {
 
           {/* Edit Form */}
           {isOwnProfile && editing && (
-            <form onSubmit={handleSaveProfile} className="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 gap-4">
+            <form onSubmit={handleSaveProfile} className="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 grid sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Name</label>
-                <input type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+                <label htmlFor="profile-Name" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">Name</label>
+                <input id="profile-Name" type="text" value={editForm.name} onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                  className="auth-field" />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Phone</label>
-                <input type="tel" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+                <label htmlFor="profile-Phone" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">Phone</label>
+                <input id="profile-Phone" type="tel" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                  className="auth-field" />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-slate-400 uppercase mb-1">Room No</label>
-                <input type="text" value={editForm.roomNumber} onChange={(e) => setEditForm({ ...editForm, roomNumber: e.target.value })}
-                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+                <label htmlFor="profile-Room" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">Room number</label>
+                <input id="profile-Room" type="text" value={editForm.roomNumber} onChange={(e) => setEditForm({ ...editForm, roomNumber: e.target.value })}
+                  className="auth-field" />
               </div>
-              <div className="col-span-2 sm:col-span-3 flex gap-3 justify-end">
+              <div className="sm:col-span-3 flex gap-3 justify-end">
                 <button type="button" onClick={() => setEditing(false)} className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold">Cancel</button>
                 <button type="submit" className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1"><FiSave /> Save</button>
               </div>
@@ -194,35 +197,35 @@ export const Profile = () => {
           )}
         </div>
 
-        {/* Smart Trust Score Card */}
-        <div className="p-6 rounded-3xl bg-gradient-to-br from-indigo-900 to-purple-900 text-white shadow-xl">
-          <h3 className="text-xs font-bold text-indigo-200 uppercase tracking-widest mb-4">Smart Trust Score</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-6 text-center">
+        {/* Delivery activity Card */}
+        <div className="p-4 sm:p-6 rounded-2xl bg-gradient-to-br from-indigo-900 to-purple-900 text-white shadow-xl">
+          <h3 className="text-xs font-bold text-indigo-200 uppercase tracking-widest mb-4">Delivery activity</h3>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
             <div>
-              <p className="text-3xl font-black">{trustScore}<span className="text-lg">/100</span></p>
-              <p className="text-[10px] text-indigo-300 uppercase mt-1">Trust Score</p>
+              <p className="text-xl font-bold">{trustScore === null ? "No data" : trustScore + "/100"}</p>
+              <p className="mt-1 text-xs text-indigo-200">Trust score</p>
             </div>
             <div>
-              <p className="text-2xl font-black flex items-center justify-center gap-1">⭐ {(displayUser.averageRating || 5).toFixed(1)}</p>
+              <p className="text-xl sm:text-2xl font-bold flex items-center justify-center gap-1">{rating}</p>
               <p className="text-[10px] text-indigo-300 uppercase mt-1">Rating</p>
             </div>
             <div>
-              <p className="text-2xl font-black">{displayUser.totalDeliveries || 0}</p>
+              <p className="text-xl sm:text-2xl font-bold">{displayUser.totalDeliveries || 0}</p>
               <p className="text-[10px] text-indigo-300 uppercase mt-1">Deliveries</p>
             </div>
             <div>
-              <p className="text-2xl font-black">{displayUser.completionRate || 100}%</p>
-              <p className="text-[10px] text-indigo-300 uppercase mt-1">Success Rate</p>
+              <p className="text-xl sm:text-2xl font-bold">{completion}</p>
+              <p className="text-[10px] text-indigo-300 uppercase mt-1">Completion rate</p>
             </div>
             <div>
-              <p className="text-2xl font-black">{displayUser.complaintsCount || 0}</p>
-              <p className="text-[10px] text-indigo-300 uppercase mt-1" title="Quality flags on record (includes 1-star reviews and filed reports)">Quality Flags</p>
+              <p className="text-xl sm:text-2xl font-bold">{displayUser.complaintsCount || 0}</p>
+              <p className="text-[10px] text-indigo-300 uppercase mt-1" title="Quality flags on record (includes 1-star reviews and filed reports)">Quality reports</p>
             </div>
           </div>
         </div>
 
         {/* Public Reviews Section */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-4">
+        <div className="p-6 sm:p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
               <FiStar className="text-amber-500 fill-amber-500" />
@@ -235,7 +238,7 @@ export const Profile = () => {
             <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
               <span>Overall Rating:</span>
               <span className="text-amber-500 font-extrabold text-sm flex items-center gap-1">
-                ⭐ {Number(displayUser.averageRating || 5).toFixed(1)}
+{rating}
               </span>
             </div>
           </div>

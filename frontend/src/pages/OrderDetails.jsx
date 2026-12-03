@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { useRealtime } from '../contexts/RealtimeContext';
+import { useRealtime, useTheme } from '../contexts/appContexts';
 import { useOrderChat } from '../hooks/useOrderChat';
 import { useAuth } from '../hooks/useAuth';
-import { useTheme } from '../contexts/ThemeContext';
+
 import { useAxiosPrivate } from '../hooks/useAxiosPrivate';
 import {
   FiArrowLeft,
@@ -21,7 +21,6 @@ import {
   FiMoon,
   FiMessageSquare,
   FiPhone,
-  FiStar,
   FiAward,
   FiImage,
   FiAlertTriangle
@@ -68,7 +67,6 @@ export const OrderDetails = () => {
   const orderRequest = useRef(null);
   const chatPanelRef = useRef(null);
   const olderAnchor = useRef(null);
-  const chatBottomRef = useRef(null);
   const typingTimeoutRef = useRef(null);
   const otpExpiresAt = order?.otpExpiresAt;
   const hasPrivateAttachment = Boolean(order?.hasPrivateAttachment && order._id === orderId);
@@ -98,13 +96,6 @@ export const OrderDetails = () => {
     const timer = setTimeout(() => setExpiredOtpAt(otpExpiresAt), remaining);
     return () => clearTimeout(timer);
   }, [otpExpiresAt]);
-
-  // Helper: Scroll chat to bottom
-  const scrollToBottom = (smooth = true) => {
-    if (chatBottomRef.current) {
-      chatBottomRef.current.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
-    }
-  };
 
   // Check if current user has already reviewed the other party for this order
   const viewerId = user?._id;
@@ -218,7 +209,9 @@ export const OrderDetails = () => {
     if (panel && olderAnchor.current !== null) {
       panel.scrollTop = panel.scrollHeight - olderAnchor.current;
       olderAnchor.current = null;
-    } else scrollToBottom(false);
+    } else if (panel) {
+      panel.scrollTop = panel.scrollHeight;
+    }
   }, [messages]);
 
   const handleInputChange = (event) => {
@@ -368,7 +361,7 @@ export const OrderDetails = () => {
           <div className="absolute inset-0 rounded-full border-4 border-indigo-200 dark:border-indigo-950"></div>
           <div className="absolute inset-0 rounded-full border-4 border-t-indigo-600 dark:border-t-indigo-400 animate-spin"></div>
         </div>
-        <p className="mt-4 text-xs font-semibold uppercase tracking-widest text-slate-400">Loading Order Details...</p>
+        <p className="mt-4 text-xs font-semibold uppercase tracking-widest text-slate-600 dark:text-slate-400">Loading Order Details...</p>
       </div>
     );
   }
@@ -434,10 +427,10 @@ export const OrderDetails = () => {
 
   // Status mapping
   const statusSteps = [
-    { key: 'pending', label: 'Pending', desc: 'Request open on campus feed' },
+    { key: 'pending', label: 'Pending', desc: 'Waiting for a partner' },
     { key: 'accepted', label: 'Accepted', desc: 'Partner on the way' },
     { key: 'picked_up', label: 'Picked Up', desc: 'Item collected and delivery code active' },
-    { key: 'delivered', label: 'Delivered', desc: 'Verified with secure OTP' }
+    { key: 'delivered', label: 'Delivered', desc: 'Handoff confirmed' }
   ];
 
   const currentStep = statusSteps.findIndex((step) => step.key === order.status);
@@ -446,15 +439,15 @@ export const OrderDetails = () => {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans flex flex-col">
       {/* Navbar Header */}
       <header className="sticky top-0 z-40 bg-white/70 dark:bg-slate-950/70 backdrop-blur-md border-b border-slate-200/50 dark:border-slate-800/50">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-4">
             <Link
               to="/dashboard"
               className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 text-slate-700 dark:text-slate-300 transition-all flex items-center gap-1.5 text-xs font-bold"
             >
               <FiArrowLeft /> Dashboard
             </Link>
-            <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-2">
               <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white shadow-md">
                 <MdOutlineDeliveryDining className="text-xl" />
               </div>
@@ -468,7 +461,7 @@ export const OrderDetails = () => {
             <button
               onClick={toggleTheme}
               className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 text-slate-700 dark:text-slate-200 transition-all text-sm"
-              title="Toggle Theme"
+              aria-label={darkMode ? "Use light theme" : "Use dark theme"}
             >
               {darkMode ? <FiSun /> : <FiMoon />}
             </button>
@@ -483,33 +476,33 @@ export const OrderDetails = () => {
       </header>
 
       {/* Main Body */}
-      <main className="flex-grow max-w-7xl mx-auto px-6 py-8 w-full space-y-6">
+      <main className="flex-grow max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8 w-full space-y-4">
         {/* Alerts Console */}
         {errorMsg && (
-          <div className="flex items-center justify-between gap-2 bg-red-50 dark:bg-red-950/30 text-red-650 dark:text-red-400 p-4 rounded-2xl border border-red-200/50 dark:border-red-900/30 text-sm">
+          <div role="alert" className="flex items-center justify-between gap-2 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-400 p-4 rounded-2xl border border-red-200/50 dark:border-red-900/30 text-sm">
             <div className="flex items-center gap-2">
               <FiAlertCircle className="text-lg flex-shrink-0" />
               <span>{errorMsg}</span>
             </div>
-            <button onClick={() => setErrorMsg('')} className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-lg">
+            <button type="button" aria-label="Dismiss error" onClick={() => setErrorMsg('')} className="p-1 hover:bg-red-100 dark:hover:bg-red-900/30 rounded-lg">
               <FiXCircle />
             </button>
           </div>
         )}
         {successMsg && (
-          <div className="flex items-center justify-between gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-650 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-sm">
+          <div role="status" className="flex items-center justify-between gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-sm">
             <div className="flex items-center gap-2">
               <FiCheckCircle className="text-lg flex-shrink-0" />
               <span>{successMsg}</span>
             </div>
-            <button onClick={() => setSuccessMsg('')} className="p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 rounded-lg">
+            <button type="button" aria-label="Dismiss confirmation" onClick={() => setSuccessMsg('')} className="p-1 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 rounded-lg">
               <FiXCircle />
             </button>
           </div>
         )}
 
         {/* Order Hero Banner */}
-        <div className="p-6 sm:p-8 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6 relative overflow-hidden">
+        <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6 relative overflow-hidden">
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
@@ -530,12 +523,12 @@ export const OrderDetails = () => {
               >
                 {order.status.replace('_', ' ')}
               </span>
-              <span className="text-xs text-slate-400 flex items-center gap-1">
+              <span className="text-xs text-slate-600 dark:text-slate-400 flex items-center gap-1">
                 <FiClock /> Placed {new Date(order.createdAt).toLocaleDateString()} at {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </span>
             </div>
 
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+            <h1 className="break-words text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
               {order.itemName}
             </h1>
 
@@ -547,18 +540,18 @@ export const OrderDetails = () => {
             </p>
           </div>
 
-          <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 pt-4 md:pt-0 border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Locked Delivery Reward</span>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] md:flex md:flex-col items-center gap-x-3 md:items-end border-t md:border-t-0 pt-4 md:pt-0 border-slate-200 dark:border-slate-800">
+            <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Delivery reward</span>
             <div className="text-3xl font-black text-indigo-600 dark:text-indigo-400 flex items-center">
               ₹{order.rewardAmount}
             </div>
-            <span className="text-[11px] text-slate-400 mt-1">Escrow held until delivery verification</span>
+            <span className="col-span-2 text-xs text-slate-600 dark:text-slate-400 mt-1">Simulated wallet reward</span>
           </div>
         </div>
 
         {/* Status Lifecycle Stepper */}
-        <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl">
-          <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6">Delivery Progress</h3>
+        <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm">
+          <h2 className="mb-4 text-base font-semibold text-slate-900 dark:text-white">Delivery progress</h2>
 
           {order.status === 'cancelled' ? (
             <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/20 border border-red-200/50 dark:border-red-900/30 flex items-center gap-3 text-red-600 dark:text-red-400 text-xs">
@@ -571,19 +564,19 @@ export const OrderDetails = () => {
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 relative">
+            <ol aria-label="Delivery stages" className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3">
               {statusSteps.map((step, idx) => {
                 const isPassed = currentStep >= idx;
                 const isCurrent = currentStep === idx;
                 return (
-                  <div
-                    key={step.key}
-                    className={`p-4 rounded-2xl border transition-all ${
+                  <li
+                    key={step.key} aria-current={isCurrent ? "step" : undefined}
+                    className={`min-w-0 p-3 rounded-xl border ${
                       isCurrent
                         ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-300 dark:border-indigo-800 shadow-md ring-2 ring-indigo-500/10'
                         : isPassed
                         ? 'bg-slate-50 dark:bg-slate-800/40 border-slate-200/80 dark:border-slate-700/60'
-                        : 'bg-white dark:bg-slate-900/30 border-slate-200/30 dark:border-slate-800/30 opacity-50'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-2">
@@ -591,46 +584,46 @@ export const OrderDetails = () => {
                         className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${
                           isPassed
                             ? 'bg-indigo-600 text-white'
-                            : 'bg-slate-200 dark:bg-slate-800 text-slate-500'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
                         }`}
                       >
-                        {isPassed ? <FiCheck /> : idx + 1}
+                        {isPassed && !isCurrent ? <FiCheck aria-label="Completed" /> : idx + 1}
                       </span>
                       {isCurrent && (
-                        <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                        <span className="ml-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">Current</span>
                       )}
                     </div>
                     <h4 className="font-bold text-xs text-slate-900 dark:text-white">{step.label}</h4>
-                    <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">{step.desc}</p>
-                  </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{step.desc}</p>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
           )}
         </div>
 
         {/* Core Layout: Left Info & Actions, Right Realtime Chat */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
           
           {/* Left Column: Details, Participants & Action Console */}
-          <div className="lg:col-span-7 space-y-6">
+          <div className="min-w-0 lg:col-span-7 space-y-4">
             
             {/* Delivery Locations & Specifications Card */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-5">
+            <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-5">
               <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
                 <FiMapPin className="text-indigo-600 dark:text-indigo-400" /> Route & Instructions
               </h3>
 
               <div className="grid sm:grid-cols-2 gap-4">
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-slate-800/50 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Pickup Location</span>
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Pickup Location</span>
                   <p className="font-bold text-xs text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                     <FiMapPin className="text-indigo-500 flex-shrink-0" /> {order.pickupLocation}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-slate-800/50 space-y-1">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Destination Hostel</span>
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Destination Hostel</span>
                   <p className="font-bold text-xs text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                     <MdOutlineDeliveryDining className="text-indigo-500 flex-shrink-0 text-base" />
                     {order.dropHostel} Block
@@ -652,7 +645,7 @@ export const OrderDetails = () => {
 
               {order.specialInstructions && (
                 <div className="space-y-1.5">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Special Instructions</span>
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Special Instructions</span>
                   <div className="p-4 rounded-2xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/40 dark:border-amber-900/30 text-xs text-amber-900 dark:text-amber-200 italic">
                     "{order.specialInstructions}"
                   </div>
@@ -661,7 +654,7 @@ export const OrderDetails = () => {
 
               {(order.attachmentImage || privateAttachment) && (
                 <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1">
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest flex items-center gap-1">
                     <FiImage /> Attached Reference Image
                   </span>
                   <div className="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 max-h-64 flex justify-center bg-slate-900">
@@ -679,7 +672,7 @@ export const OrderDetails = () => {
             </div>
 
             {/* Participants Card */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-5">
+            <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-5">
               <div className="flex items-center justify-between">
                 <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
                   <FiUser className="text-indigo-600 dark:text-indigo-400" /> Participants
@@ -700,7 +693,7 @@ export const OrderDetails = () => {
               <div className="grid sm:grid-cols-2 gap-4">
                 {/* Requester (Student) */}
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-slate-800/50 space-y-3">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Requester</span>
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Requester</span>
                   <div className="flex items-center gap-3">
                     <img
                       src={order.student?.profilePhoto || `https://api.dicebear.com/7.x/initials/svg?seed=${order.student?.name || 'Student'}`}
@@ -717,15 +710,14 @@ export const OrderDetails = () => {
                         )}
                       </h4>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                        <FiStar className="text-amber-500 fill-amber-500 text-[10px]" />
-                        {order.student?.averageRating ? order.student.averageRating.toFixed(1) : '5.0'} Rating
+                        Requester
                       </p>
                     </div>
                   </div>
 
                   {order.student?.phone && (
                     <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5 pt-2 border-t border-slate-200/50 dark:border-slate-800">
-                      <FiPhone className="text-slate-400" /> {order.student.phone}
+                      <FiPhone className="text-slate-600 dark:text-slate-400" /> {order.student.phone}
                     </p>
                   )}
 
@@ -739,7 +731,7 @@ export const OrderDetails = () => {
 
                 {/* Delivery Partner */}
                 <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/50 dark:border-slate-800/50 space-y-3">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Delivery Partner</span>
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">Delivery Partner</span>
                   {order.partner ? (
                     <>
                       <div className="flex items-center gap-3">
@@ -758,15 +750,14 @@ export const OrderDetails = () => {
                             )}
                           </h4>
                           <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 mt-0.5">
-                            <FiStar className="text-amber-500 fill-amber-500 text-[10px]" />
-                            {order.partner?.averageRating ? order.partner.averageRating.toFixed(1) : '5.0'} • {order.partner?.totalDeliveries || 0} runs
+                            {order.partner?.totalDeliveries || 0} deliveries
                           </p>
                         </div>
                       </div>
 
                       {order.partner?.phone && (
                         <p className="text-xs text-slate-600 dark:text-slate-300 flex items-center gap-1.5 pt-2 border-t border-slate-200/50 dark:border-slate-800">
-                          <FiPhone className="text-slate-400" /> {order.partner.phone}
+                          <FiPhone className="text-slate-600 dark:text-slate-400" /> {order.partner.phone}
                         </p>
                       )}
 
@@ -778,9 +769,9 @@ export const OrderDetails = () => {
                       </Link>
                     </>
                   ) : (
-                    <div className="py-3 text-center text-slate-450 dark:text-slate-500">
+                    <div className="py-3 text-center text-slate-600 dark:text-slate-500">
                       <p className="text-xs">No partner assigned yet.</p>
-                      <p className="text-[10px] text-slate-400 mt-1">Order is currently available on the campus feed.</p>
+                      <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-1">Order is currently available on the campus feed.</p>
                     </div>
                   )}
                 </div>
@@ -788,7 +779,7 @@ export const OrderDetails = () => {
             </div>
 
             {/* Action Console: Role-based Operations */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-4">
+            <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-4">
               <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
                 <FiShield className="text-indigo-600 dark:text-indigo-400" /> Order Actions & Verification
               </h3>
@@ -804,7 +795,7 @@ export const OrderDetails = () => {
                     <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-widest flex items-center gap-1.5">
                       <FiShield /> Student Verification OTP
                     </span>
-                    <span className="text-[10px] text-slate-400">Keep confidential</span>
+                    <span className="text-[10px] text-slate-600 dark:text-slate-400">Keep confidential</span>
                   </div>
 
                   {otpExpired ? (
@@ -857,19 +848,19 @@ export const OrderDetails = () => {
               )}
               {isAssignedPartner && order.status === 'picked_up' && !otpExpired && !otpLocked && (
                 <form onSubmit={handleCompleteOrder} className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800/60 space-y-3">
-                  <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-widest">
-                    Enter Verification OTP from Student
+                  <label htmlFor="delivery-code" className="block text-sm font-semibold text-slate-700 dark:text-slate-200">
+                    Delivery code from the requester
                   </label>
                   <div className="flex gap-2">
                     <input
-                      type="text"
+                      type="text" id="delivery-code" autoComplete="one-time-code"
                       inputMode="numeric"
                       maxLength={6}
                       required
-                      placeholder="6-digit OTP"
+                      placeholder="6-digit code"
                       value={otpInput}
                       onChange={(e) => setOtpInput(e.target.value)}
-                      className="flex-grow px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      className="min-w-0 flex-grow px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono tracking-widest text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
                     <button
                       type="submit"
@@ -879,8 +870,8 @@ export const OrderDetails = () => {
                       {submittingAction ? 'Verifying...' : 'Verify & Deliver'}
                     </button>
                   </div>
-                  <p className="text-[10px] text-slate-400">
-                    Once verified, ₹{order.rewardAmount} will instantly be credited to your wallet balance.
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400">
+                    Once verified, ₹{order.rewardAmount} will be credited to your simulated wallet.
                   </p>
                 </form>
               )}
@@ -910,7 +901,7 @@ export const OrderDetails = () => {
                     type="button"
                     disabled={submittingAction}
                     onClick={handleCancelOrder}
-                    className="w-full py-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
+                    className="w-full py-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-700 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
                   >
                     <FiXCircle /> {isOwner ? 'Cancel Order Request' : 'Cancel Delivery Run'}
                   </button>
@@ -929,7 +920,7 @@ export const OrderDetails = () => {
             {order.status === 'delivered' && isParticipant && targetUser && (
               <div className="space-y-4">
                 {reviewSuccess && (
-                  <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-650 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-xs">
+                  <div className="flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-xs">
                     <FiCheckCircle className="text-base flex-shrink-0" />
                     <span>{reviewSuccess}</span>
                   </div>
@@ -958,56 +949,55 @@ export const OrderDetails = () => {
             )}
           </div>
 
-          {/* Right Column: Realtime Coordination Chat */}
-          <div className="lg:col-span-5">
-            <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl flex flex-col h-[640px]">
+          {/* Order chat */}
+          <div id="order-chat" className="min-w-0 scroll-mt-24 lg:col-span-5">
+            <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm flex min-h-[22rem] flex-col h-[min(38rem,75dvh)]">
               {/* Chat Header */}
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <div>
                   <h3 className="font-extrabold text-sm text-slate-800 dark:text-white flex items-center gap-2">
-                    <FiMessageSquare className="text-indigo-600 dark:text-indigo-400" /> Coordination Chat
+                    <FiMessageSquare className="text-indigo-600 dark:text-indigo-400" /> Order chat
                   </h3>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    {order.partner ? 'Direct channel between student and partner' : 'Channel unlocks when accepted'}
+                  <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-0.5">
+                    {order.partner ? 'Private conversation for order participants' : 'Available after a partner accepts'}
                   </p>
                 </div>
                 {canChat && (
-                  <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Live
+                  <span role="status" className="shrink-0 rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                    {!chatWritable ? "Read only" : connected ? "Connected" : "Reconnecting"}
                   </span>
                 )}
               </div>
 
               {/* Chat Messages Body */}
-              <div ref={chatPanelRef} className="flex-grow overflow-y-auto py-4 space-y-3 pr-1">
+              <div ref={chatPanelRef} tabIndex={0} role="region" aria-label="Chat messages" className="min-h-0 flex-grow overflow-y-auto py-3 space-y-3 px-1">
                 {canChat && hasOlder && (
-                  <button type="button" disabled={fetchingOlder} className="text-xs text-indigo-600 underline" onClick={async () => {
+                  <button type="button" disabled={fetchingOlder} className="text-sm text-indigo-700 dark:text-indigo-300 underline" onClick={async () => {
                     const panel = chatPanelRef.current;
                     olderAnchor.current = panel.scrollHeight - panel.scrollTop;
                     await loadOlder();
                     requestAnimationFrame(() => { olderAnchor.current = null; });
-                  }}>Load older messages</button>
+                  }}>{fetchingOlder ? "Loading older messages..." : "Load older messages"}</button>
                 )}
-                {canChat && chatError && <p role="alert" className="text-xs text-rose-600">{chatError} <button type="button" className="underline" onClick={refreshChat}>Retry</button></p>}
-                {canChat && chatWritable && !connected && <p role="status" className="text-xs text-slate-500">Chat is reconnecting...</p>}
+                {canChat && chatError && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{chatError} <button type="button" className="underline" onClick={refreshChat}>Retry</button></p>}
                 {!canChat ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-600 dark:text-slate-400">
                     <FiMessageSquare className="text-3xl mb-2 opacity-50" />
-                    <p className="text-xs font-semibold">Chat is not yet available</p>
-                    <p className="text-[10px] text-slate-400 mt-1 max-w-xs">
-                      Live messaging unlocks as soon as a delivery partner accepts this request.
+                    <p className="text-xs font-semibold">Chat opens after acceptance</p>
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 max-w-xs">
+                      Return here to coordinate pickup and drop-off with your delivery partner.
                     </p>
                   </div>
                 ) : chatLoading ? (
-                  <div className="h-full flex items-center justify-center text-xs text-slate-400">
+                  <div className="h-full flex items-center justify-center text-xs text-slate-600 dark:text-slate-400">
                     Loading conversation...
                   </div>
                 ) : messages.length === 0 && !chatError ? (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-600 dark:text-slate-400">
                     <FiMessageSquare className="text-2xl mb-2 text-indigo-400 opacity-60" />
                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">No messages yet</p>
-                    <p className="text-[10px] text-slate-400 mt-1 max-w-xs">
-                      Send a message to coordinate gate pickup timing, room drop instructions, or clarifications.
+                    <p className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 max-w-xs">
+                      Use this chat to coordinate pickup and handoff.
                     </p>
                   </div>
                 ) : (
@@ -1020,26 +1010,25 @@ export const OrderDetails = () => {
                         key={msg._id}
                         className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                       >
-                        <span className="text-[9px] font-semibold text-slate-400 mb-1 px-1">
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1 px-1">
                           {isMine ? 'You' : senderName}
                         </span>
                         <div
-                          className={`max-w-[85%] px-4 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                          className={`max-w-[85%] px-3 py-2 rounded-xl text-sm leading-relaxed ${
                             isMine
                               ? 'bg-indigo-600 text-white rounded-br-sm shadow-md shadow-indigo-600/10'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200/50 dark:border-slate-700/50 rounded-bl-sm'
                           }`}
                         >
-                          <p className="break-words whitespace-pre-wrap">{msg.content}</p>
+                          <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">{msg.content}</p>
                         </div>
-                        <span className="text-[8px] text-slate-400 mt-0.5 px-1">
+                        <time dateTime={msg.createdAt} className="text-xs text-slate-600 dark:text-slate-400 mt-1 px-1">
                           {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
+                        </time>
                       </div>
                     );
                   })
                 )}
-                <div ref={chatBottomRef} />
               </div>
 
               {/* Typing indicator */}
@@ -1051,18 +1040,20 @@ export const OrderDetails = () => {
               )}
 
               {/* Chat Input Form */}
-              {canChat ? (
+              {canChat && chatWritable ? (
                 <form onSubmit={handleSendMessage} className="pt-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
                   <input
                     type="text"
-                    placeholder="Type a message to coordinate..."
+                    aria-label="Message to order participant"
+                    placeholder="Write a message"
                     value={messageText}
                     onChange={handleInputChange}
                     disabled={sendingMessage || order.status === 'cancelled' || order.status === 'delivered'}
-                    className="flex-grow px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    className="min-w-0 flex-grow px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
                   <button
                     type="submit"
+                    aria-label="Send message"
                     disabled={!messageText.trim() || sendingMessage || order.status === 'cancelled' || order.status === 'delivered'}
                     className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:bg-indigo-600/40 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center justify-center flex-shrink-0"
                   >
@@ -1071,8 +1062,8 @@ export const OrderDetails = () => {
                 </form>
               ) : (
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800 text-center">
-                  <span className="text-[10px] text-slate-400 font-medium">
-                    {order.status === 'pending' ? 'Channel opens when partner accepts' : 'Chat closed for this order'}
+                  <span className="text-[10px] text-slate-600 dark:text-slate-400 font-medium">
+                    {order.status === 'pending' ? 'Available after a partner accepts' : 'This conversation is read only'}
                   </span>
                 </div>
               )}

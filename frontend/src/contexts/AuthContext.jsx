@@ -1,9 +1,8 @@
-import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api, axiosPrivate } from '../services/api';
+import { AuthContext } from './appContexts';
 
 const withSessionLock = (work) => navigator.locks?.request('gate2hostel-session', work) ?? work();
-
-export const AuthContext = createContext({});
 
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);

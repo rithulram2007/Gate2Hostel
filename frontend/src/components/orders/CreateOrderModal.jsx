@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { FiX, FiPlus, FiAlertCircle } from 'react-icons/fi';
 import { MdOutlineFastfood } from 'react-icons/md';
+import Modal from '../common/Modal';
 
 export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalance }) => {
   const [formData, setFormData] = useState({
@@ -74,39 +75,35 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
-      {/* Backdrop blur overlay */}
-      <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity" onClick={onClose}></div>
-
-      {/* Modal box */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/50 dark:border-slate-800/50 w-full max-w-lg relative z-10 shadow-2xl p-6 overflow-hidden">
+    <Modal labelledBy="create-order-title" onClose={onClose}>
+      <div className="p-4 sm:p-6">
         <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
-          <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <MdOutlineFastfood className="text-indigo-600 dark:text-indigo-400" /> Need a Delivery?
-          </h3>
-          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+          <h2 id="create-order-title" className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <MdOutlineFastfood className="text-indigo-600 dark:text-indigo-400" /> Request a delivery
+          </h2>
+          <button type="button" aria-label="Close delivery request" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
             <FiX className="text-xl" />
           </button>
         </div>
 
         {error && (
-          <div className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-lg border border-red-200/50 dark:border-red-900/30 text-xs my-4">
+          <div role="alert" className="flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-600 dark:text-red-400 p-3 rounded-lg border border-red-200/50 dark:border-red-900/30 text-xs my-4">
             <FiAlertCircle className="flex-shrink-0 text-base" />
             <span>{error}</span>
           </div>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4 mt-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="create-category" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
                 Category
               </label>
               <select
-                name="category"
+                id="create-category" name="category"
                 value={formData.category}
                 onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               >
                 <option value="restaurant">Restaurant Food</option>
                 <option value="shop">Shop / Grocery</option>
@@ -117,46 +114,46 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="create-itemName" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
                 Item Name(s)
               </label>
               <input
                 type="text"
-                name="itemName"
+                id="create-itemName" name="itemName"
                 required
                 value={formData.itemName}
                 onChange={handleChange}
                 placeholder="Shawarma x2, Diet Coke"
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="create-pickupLocation" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
                 Pickup From
               </label>
               <input
                 type="text"
-                name="pickupLocation"
+                id="create-pickupLocation" name="pickupLocation"
                 required
                 value={formData.pickupLocation}
                 onChange={handleChange}
                 placeholder="Main Gate - Al Maza"
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+              <label htmlFor="create-dropHostel" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
                 Drop Hostel Block
               </label>
               <select
-                name="dropHostel"
+                id="create-dropHostel" name="dropHostel"
                 value={formData.dropHostel}
                 onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               >
                 {['MH-A', 'MH-B', 'MH-C', 'MH-D', 'MH-E', 'MH-F', 'MH-G', 'MH-H', 'MH-J', 'MH-K', 'MH-L', 'MH-M', 'MH-N', 'MH-P', 'MH-Q', 'MH-R', 'MH-S', 'MH-T', 'LH-A', 'LH-B', 'LH-C', 'LH-D', 'LH-E', 'LH-F'].map((hostel) => (
                   <option key={hostel} value={hostel}>{hostel} Block</option>
@@ -165,44 +162,44 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-                Reward Amount (₹)
+              <label htmlFor="create-rewardAmount" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
+                Simulated reward (₹)
               </label>
               <input
                 type="number"
-                name="rewardAmount"
+                id="create-rewardAmount" name="rewardAmount"
                 required
                 min="10"
                 step="0.01"
                 value={formData.rewardAmount}
                 onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               />
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-                Expected Time
+              <label htmlFor="create-expectedTime" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
+                Expected delivery time
               </label>
               <input
                 type="datetime-local"
-                name="expectedTime"
+                id="create-expectedTime" name="expectedTime"
                 required
                 value={formData.expectedTime}
                 onChange={handleChange}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs"
+                className="auth-field"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
+            <label htmlFor="create-image" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
               Attachment Image (Optional)
             </label>
             <input
-              type="file"
+              id="create-image" type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={handleFileChange}
               className="w-full text-xs text-slate-500 dark:text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 dark:file:bg-indigo-950/40 dark:file:text-indigo-400 hover:file:bg-indigo-100"
@@ -210,16 +207,16 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider mb-1">
-              Special Instructions
+            <label htmlFor="create-specialInstructions" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
+              Delivery instructions (optional)
             </label>
             <textarea
-              name="specialInstructions"
+              id="create-specialInstructions" name="specialInstructions"
               rows="2"
               value={formData.specialInstructions}
               onChange={handleChange}
               placeholder="Call after picking up, make it spicy, etc."
-              className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-xs resize-none"
+              className="auth-field"
             ></textarea>
           </div>
 
@@ -241,7 +238,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 };
 export default CreateOrderModal;

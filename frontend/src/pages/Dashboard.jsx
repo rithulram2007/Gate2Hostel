@@ -1,21 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { useTheme } from '../contexts/ThemeContext';
+import { useTheme, useRealtime } from '../contexts/appContexts';
 import { useAxiosPrivate } from '../hooks/useAxiosPrivate';
-import { useRealtime } from '../contexts/RealtimeContext';
+
 import { useLiveQuery } from '../hooks/useLiveQuery';
 import NotificationInbox from '../components/common/NotificationInbox';
 import CreateOrderModal from '../components/orders/CreateOrderModal';
 import OrderDiscoveryToolbar from '../components/orders/OrderDiscoveryToolbar';
 import TransactionHistory from '../components/wallet/TransactionHistory';
 import { 
-  FiPlus, FiLogOut, FiSun, FiMoon, FiBriefcase, FiUser, 
-  FiMapPin, FiClock, FiActivity, FiDollarSign, FiAward, 
+  FiPlus, FiLogOut, FiSun, FiMoon, FiBriefcase,
+  FiMapPin, FiClock, FiActivity, FiCreditCard, FiAward,
   FiShield, FiCheckCircle, FiAlertCircle, FiXCircle, FiTrendingUp,
   FiEye, FiSearch, FiRotateCcw, FiChevronLeft, FiChevronRight
 } from 'react-icons/fi';
-import { MdOutlineDeliveryDining, MdOutlineCategory } from 'react-icons/md';
+import { MdOutlineDeliveryDining } from 'react-icons/md';
 
 
 export const Dashboard = () => {
@@ -302,209 +302,91 @@ export const Dashboard = () => {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-300 font-sans flex flex-col">
       {/* Navbar */}
       <header className="sticky top-0 z-40 bg-white/70 dark:bg-slate-950/70 backdrop-blur-md border-b border-slate-200/50 dark:border-slate-800/50">
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 pt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-10 h-10 rounded-xl bg-indigo-650 flex items-center justify-center text-white shadow-lg">
+            <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-indigo-600 flex items-center justify-center text-white shadow-lg">
               <MdOutlineDeliveryDining className="text-2xl" />
             </div>
-            <span className="font-extrabold text-xl font-display tracking-tight text-slate-900 dark:text-white">
+            <span className="font-extrabold text-base sm:text-xl font-display tracking-tight text-slate-900 dark:text-white">
               Gate<span className="text-indigo-600 dark:text-indigo-400">2</span>Hostel
             </span>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
             {user?.role === 'admin' && (
               <Link
                 to="/admin"
                 className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border border-purple-200/50 dark:border-purple-800/40 text-xs font-bold transition-all flex items-center gap-1.5 shadow-sm"
               >
-                <FiShield /> Admin Panel
+                <FiShield /> Admin
               </Link>
             )}
             <NotificationInbox />
             <button
               onClick={toggleTheme}
+              aria-label={darkMode ? "Use light theme" : "Use dark theme"}
               className="p-2 rounded-xl bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 text-slate-700 dark:text-slate-200 transition-all"
             >
               {darkMode ? <FiSun /> : <FiMoon />}
             </button>
             <button
               onClick={() => logout().catch(() => setErrorMsg('Could not sign out. Please try again.'))}
-              className="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 transition-all flex items-center gap-1 text-xs font-bold"
+              className="p-2 rounded-xl bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-700 dark:text-red-300 hover:text-red-800 transition-all flex items-center gap-1 text-xs font-bold"
             >
-              <FiLogOut /> Logout
+              <FiLogOut /> <span className="sr-only sm:not-sr-only">Sign out</span>
             </button>
           </div>
         </div>
+        <nav aria-label="Dashboard navigation" className="mx-auto flex max-w-7xl flex-wrap gap-x-1 gap-y-1 px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-300 sm:px-6">
+          <a href="#dashboard" className="rounded-lg px-2 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950">Dashboard</a>
+          <a href="#orders" className="rounded-lg px-2 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950">Orders</a>
+          <a href="#wallet" className="rounded-lg px-2 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950">Wallet</a>
+          <Link to="/profile" className="rounded-lg px-2 py-1.5 hover:bg-indigo-50 dark:hover:bg-indigo-950">Profile</Link>
+        </nav>
       </header>
 
       {/* Main Dashboard Body */}
-      <main className="flex-grow max-w-7xl mx-auto px-6 py-8 w-full grid grid-cols-1 lg:grid-cols-12 gap-8 relative z-10">
+      <main id="dashboard" tabIndex={-1} className="scroll-mt-40 flex-grow max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8 w-full grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+        <h1 className="text-2xl sm:text-3xl font-bold lg:col-span-12">Dashboard</h1>
         
         {/* Alerts Console */}
         {errorMsg && (
-          <div className="col-span-12 flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-650 dark:text-red-400 p-4 rounded-2xl border border-red-200/50 dark:border-red-900/30 text-sm">
+          <div role="alert" className="lg:col-span-12 flex items-center gap-2 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-400 p-4 rounded-2xl border border-red-200/50 dark:border-red-900/30 text-sm">
             <FiAlertCircle className="text-lg flex-shrink-0" />
             <span>{errorMsg}</span>
           </div>
         )}
         {successMsg && (
-          <div className="col-span-12 flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-650 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-sm">
+          <div role="status" className="lg:col-span-12 flex items-center gap-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 p-4 rounded-2xl border border-emerald-200/50 dark:border-emerald-900/30 text-sm">
             <FiCheckCircle className="text-lg flex-shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* Profile Card & Wallet Left Panel */}
-        <section className="lg:col-span-4 space-y-6">
-          
-          {/* User Profile Info Card */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl relative overflow-hidden">
-            <div className="flex items-center gap-4">
-              <img
-                src={user?.profilePhoto || `https://api.dicebear.com/7.x/initials/svg?seed=${user?.name || 'User'}`}
-                alt="Profile"
-                className="w-14 h-14 rounded-2xl object-cover border border-slate-200 dark:border-slate-800"
-              />
-              <div>
-                <h3 className="font-extrabold text-slate-800 dark:text-white text-lg flex items-center gap-1.5">
-                  {user?.name}
-                  {user?.isVerifiedPartner && (
-                    <span className="p-0.5 rounded-full bg-amber-500 text-white text-[10px] title-badge" title="Verified Gold Partner">
-                      <FiAward />
-                    </span>
-                  )}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{user?.email}</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400 text-[10px] font-bold uppercase tracking-wider">
-                    {user?.role}
-                  </span>
-                  {user?.statusBadge === 'trusted' && (
-                    <span className="px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-400 text-[10px] font-bold uppercase tracking-wider">
-                      Trusted Partner
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Micro Stats Grid */}
-            <div className="grid grid-cols-3 gap-3 mt-6 pt-6 border-t border-slate-250/50 dark:border-slate-800/50 text-center">
-              <div>
-                <p className="text-xs text-slate-450 dark:text-slate-500 font-medium">Deliveries</p>
-                <p className="text-base font-black text-indigo-650 dark:text-indigo-400">{user?.totalDeliveries || 0}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-450 dark:text-slate-500 font-medium">Rating</p>
-                <p className="text-base font-black text-indigo-650 dark:text-indigo-400">⭐ {user?.averageRating ? user.averageRating.toFixed(1) : '5.0'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-450 dark:text-slate-500 font-medium">Success</p>
-                <p className="text-base font-black text-indigo-650 dark:text-indigo-400">{user?.completionRate || 100}%</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Double-Ledger Wallet Balance Panel */}
-          <div className="p-6 rounded-3xl bg-gradient-to-br from-indigo-900 to-indigo-950 text-white border border-indigo-900/30 shadow-xl space-y-4">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-bold text-indigo-200 uppercase tracking-widest">Wallet Balance</span>
-              <FiDollarSign className="text-xl text-indigo-300" />
-            </div>
-            <h2 className="text-3xl font-black font-display tracking-tight flex items-baseline">
-              ₹{user?.walletBalance || 0}
-            </h2>
-
-            {/* Quick Wallet deposit simulator */}
-            <form onSubmit={handleWalletDeposit} className="pt-2 flex gap-2">
-              <div className="relative flex-grow">
-                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-indigo-300 pointer-events-none">
-                  ₹
-                </span>
-                <input
-                  type="number"
-                  required
-                  min="0.01"
-                  max="10000"
-                  step="0.01"
-                  placeholder="500"
-                  value={walletAmount}
-                  onChange={(e) => setWalletAmount(e.target.value)}
-                  className="w-full pl-7 pr-3 py-2 bg-white/10 border border-white/20 rounded-xl text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-white/20 text-xs font-medium"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={submittingWallet}
-                className="px-4 py-2 bg-white hover:bg-slate-100 text-indigo-900 font-bold rounded-xl text-xs transition-colors flex-shrink-0"
-              >
-                {submittingWallet ? 'Loading...' : 'Deposit'}
-              </button>
-            </form>
-          </div>
-
-          {/* Security Deposit verified partner HUD card */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-4">
-            <h4 className="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-1.5">
-              <FiShield className="text-indigo-600 dark:text-indigo-400" /> Partner Verification Badge
-            </h4>
-            
-            {user?.isVerifiedPartner ? (
-              <div className="space-y-3">
-                <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2">
-                  <FiCheckCircle className="text-lg flex-shrink-0" />
-                  <span>Gold Badge Enabled! You have priority placement on feeds.</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleRefundSecurityDeposit}
-                  className="w-full py-2 bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl text-xs transition-all"
-                >
-                  Refund ₹500 Security Deposit
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Pay a refundable ₹500 security deposit to upgrade your account to Verified Partner. This locks ₹500 from your wallet and unlocks a badge.
-                </p>
-                <button
-                  type="button"
-                  onClick={handlePaySecurityDeposit}
-                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-650/10 hover:shadow-indigo-650/20 transition-all flex items-center justify-center gap-1"
-                >
-                  Pay ₹500 Deposit & Verify
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
-
         {/* Feeds and Workspace Right Panel */}
-        <section className="lg:col-span-8 space-y-6">
-          
+        <section id="orders" tabIndex={-1} className="scroll-mt-40 min-w-0 lg:col-span-8 space-y-4">
+
           {/* Tab selectors */}
-          <div className="flex gap-4 border-b border-slate-200 dark:border-slate-800 pb-2">
+          <div role="group" aria-label="Dashboard mode" className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900">
             <button
-              onClick={() => setActiveTab('student')}
-              className={`pb-2.5 font-bold text-sm border-b-2 px-1 transition-all ${
+              type="button" aria-pressed={activeTab === 'student'} onClick={() => setActiveTab('student')}
+              className={`rounded-lg px-2 py-2.5 text-sm font-semibold ${
                 activeTab === 'student'
-                  ? 'border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400'
-                  : 'border-transparent text-slate-400 dark:text-slate-500 hover:text-slate-700'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-700 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              I want a Delivery (Student)
+              Student mode
             </button>
             <button
-              onClick={() => setActiveTab('partner')}
-              className={`pb-2.5 font-bold text-sm border-b-2 px-1 transition-all ${
+              type="button" aria-pressed={activeTab === 'partner'} onClick={() => setActiveTab('partner')}
+              className={`rounded-lg px-2 py-2.5 text-sm font-semibold ${
                 activeTab === 'partner'
-                  ? 'border-indigo-600 dark:border-indigo-400 text-indigo-600 dark:text-indigo-400'
-                  : 'border-transparent text-slate-400 dark:text-slate-500 hover:text-slate-700'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-700 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              I want to Deliver (Partner)
+              Partner mode
             </button>
           </div>
 
@@ -513,7 +395,7 @@ export const Dashboard = () => {
             <div className="space-y-6">
               
               {/* Order creation controller */}
-              <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl flex items-center justify-between">
+              <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="font-extrabold text-slate-800 dark:text-white">Request a Delivery</h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Get food, parcels, or medications brought to your hostel block.</p>
@@ -530,13 +412,13 @@ export const Dashboard = () => {
               {/* Active requested orders */}
               <div className="space-y-4">
                 <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
-                  <FiActivity className="text-indigo-650 dark:text-indigo-400 animate-pulse" /> Active Requests
+                  <FiActivity className="text-indigo-700 dark:text-indigo-400 " /> Active Requests
                 </h3>
                 {historyError ? (
-                  <p role="alert" className="text-sm text-rose-600">Could not load your orders. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>
+                  <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">Could not load your orders. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>
                 ) : historyLoading && !historyOrders.length ? <p role="status" className="text-sm">Loading your orders...</p> : activePlaced.length === 0 ? (
-                  <div className="p-8 rounded-3xl border border-dashed border-slate-250 dark:border-slate-800 text-center text-slate-450 dark:text-slate-500">
-                    <p className="text-xs">No active requests placed right now.</p>
+                  <div className="p-8 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-slate-600 dark:text-slate-400">
+                    <p className="text-xs">No active requests yet. Start with a new delivery request.</p>
                   </div>
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-4">
@@ -546,7 +428,7 @@ export const Dashboard = () => {
                           <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 text-[10px] font-bold uppercase tracking-wider">
                             {ord.category}
                           </span>
-                          <span className="font-extrabold text-indigo-650 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
+                          <span className="font-extrabold text-indigo-700 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
                         </div>
 
                         <div>
@@ -560,9 +442,9 @@ export const Dashboard = () => {
                         {/* Status progression check */}
                         <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-2">
                           <div className="flex justify-between items-center text-xs">
-                            <span className="font-bold text-slate-450 dark:text-slate-500">Status:</span>
+                            <span className="font-bold text-slate-600 dark:text-slate-400">Status:</span>
                             <span className={`px-2 py-0.5 rounded-md font-bold uppercase text-[9px] ${
-                              ord.status === 'accepted' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-450' : 'bg-blue-100 text-blue-750'
+                              ord.status === 'accepted' ? 'bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200' : 'bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200'
                             }`}>
                               {ord.status.replace('_', ' ')}
                             </span>
@@ -593,7 +475,7 @@ export const Dashboard = () => {
                             <button
                               type="button"
                               onClick={() => handleCancelOrder(ord._id)}
-                              className="w-full py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-650 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
+                              className="w-full py-1.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 text-red-700 hover:text-red-500 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
                             >
                               <FiXCircle /> Cancel Request
                             </button>
@@ -612,136 +494,137 @@ export const Dashboard = () => {
             <div className="space-y-6">
               
               {/* Online/Offline Coordinator toggles */}
-              <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl flex items-center justify-between">
+              <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h4 className="font-extrabold text-slate-800 dark:text-white flex items-center gap-2">
-                    Online Coordination Panel
-                    <span className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-slate-350'}`}></span>
+                    Delivery availability
+                    <span className={`h-2.5 w-2.5 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-slate-400'}`}></span>
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {isOnline ? 'You are visible and receiving live orders from the gate!' : 'Turn online to start view active requests.'}
+                    {isOnline ? 'You’re browsing live campus requests.' : 'You’re offline. Go online to browse and accept campus requests.'}
                   </p>
                 </div>
                 <button
                   type="button"
+                  aria-pressed={isOnline}
                   onClick={() => setIsOnline(!isOnline)}
                   className={`px-5 py-2.5 font-bold rounded-xl text-xs transition-all shadow-md ${
                     isOnline 
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-650/10'
-                      : 'bg-slate-200 hover:bg-slate-250 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-250'
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/10'
+                      : 'bg-indigo-600 hover:bg-indigo-500 text-white'
                   }`}
                 >
                   {isOnline ? 'Go Offline' : 'Go Online'}
                 </button>
               </div>
 
+              {/* Ongoing runs */}
+              {historyError && <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">Could not load your deliveries. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>}
+              {historyLoading && !historyOrders.length && <p role="status" className="text-sm">Loading your deliveries...</p>}
+              {activeAccepted.length > 0 && (
+                <div className="space-y-4">
+                  <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
+                    <FiActivity className="text-amber-700 dark:text-amber-400" /> Ongoing Deliveries ({activeAccepted.length})
+                  </h3>
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    {activeAccepted.map((ord) => (
+                      <div key={ord._id} className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/60 shadow-md space-y-4">
+                        <div className="flex justify-between items-start">
+                          <span className="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 text-[10px] font-bold uppercase tracking-wider">
+                            {ord.category}
+                          </span>
+                          <span className="font-extrabold text-indigo-700 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
+                        </div>
+
+                        <div>
+                          <h4 className="font-bold text-sm text-slate-800 dark:text-white">{ord.itemName}</h4>
+                          <div className="mt-2 space-y-1 text-xs text-slate-500 dark:text-slate-400">
+                            <p className="flex items-center gap-1"><FiMapPin className="text-[10px]" /> Pickup: {ord.pickupLocation}</p>
+                            <p className="flex items-center gap-1"><FiClock className="text-[10px]" /> Deliver To: {ord.dropHostel}</p>
+                            <p className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-800 font-semibold text-[10px] text-slate-700 dark:text-slate-200">
+                              Student Contact: {ord.student?.name} ({ord.student?.phone})
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Verification OTP console */}
+                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                          {ord.status === 'accepted' && (
+                            <button
+                              type="button"
+                              onClick={() => handlePickupOrder(ord._id)}
+                              className="w-full px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs transition-colors"
+                            >
+                              Confirm Pickup
+                            </button>
+                          )}
+                          {ord.status === 'picked_up' && (
+                            Date.parse(ord.otpExpiresAt) <= Date.now() || ord.otpAttempts >= 5 ? (
+                              <p className="text-xs text-slate-500">Check the order for the delivery code status.</p>
+                            ) : (
+                              <>
+                                <label className="block text-[9px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-widest">
+                                  Enter Student's Verification OTP
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="text" aria-label="Delivery code from the requester" autoComplete="one-time-code"
+                                    inputMode="numeric"
+                                    maxLength={6}
+                                    placeholder="6-digit OTP"
+                                    value={otpInputs[ord._id] || ''}
+                                    onChange={(e) => setOtpInputs({ ...otpInputs, [ord._id]: e.target.value })}
+                                    className="flex-grow px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-750 rounded-xl text-xs font-mono tracking-widest focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCompleteOrder(ord._id)}
+                                    className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors"
+                                  >
+                                    Verify
+                                  </button>
+                                </div>
+                              </>
+                            )
+                          )}
+
+                          <Link
+                            to={`/order/${ord._id}`}
+                            className="w-full py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
+                          >
+                            <FiEye /> View Order & Chat
+                          </Link>
+
+                          {ord.status === 'accepted' && (
+                            <button
+                              type="button"
+                              onClick={() => handleCancelOrder(ord._id)}
+                              className="w-full py-1 bg-red-50 hover:bg-red-100 dark:bg-red-950/10 text-red-700 hover:text-red-500 rounded-lg text-[10px] font-bold transition-all"
+                            >
+                              Cancel Delivery Run
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {!isOnline ? (
-                <div className="p-12 border border-dashed border-slate-250 dark:border-slate-800 rounded-3xl text-center text-slate-450 dark:text-slate-500">
+                <div className="p-12 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl text-center text-slate-600 dark:text-slate-400">
                   <FiBriefcase className="text-3xl mx-auto mb-3 text-slate-400" />
                   <h4 className="font-bold text-sm">Offline</h4>
-                  <p className="text-xs mt-1">Please toggle Online to access public college feeds.</p>
+                  <p className="text-xs mt-1">Go online to discover new requests.</p>
                 </div>
               ) : (
                 <div className="space-y-6">
                   
-                  {/* Ongoing runs */}
-                  {historyError && <p role="alert" className="text-sm text-rose-600">Could not load your deliveries. <button type="button" className="underline" onClick={fetchPersonalHistory}>Retry</button></p>}
-                  {historyLoading && !historyOrders.length && <p role="status" className="text-sm">Loading your deliveries...</p>}
-                  {activeAccepted.length > 0 && (
-                    <div className="space-y-4">
-                      <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
-                        <FiActivity className="text-amber-505 dark:text-amber-400" /> Ongoing Deliveries ({activeAccepted.length})
-                      </h3>
-                      <div className="grid sm:grid-cols-2 gap-4">
-                        {activeAccepted.map((ord) => (
-                          <div key={ord._id} className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800/60 shadow-md space-y-4">
-                            <div className="flex justify-between items-start">
-                              <span className="px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 text-[10px] font-bold uppercase tracking-wider">
-                                {ord.category}
-                              </span>
-                              <span className="font-extrabold text-indigo-650 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
-                            </div>
-
-                            <div>
-                              <h4 className="font-bold text-sm text-slate-800 dark:text-white">{ord.itemName}</h4>
-                              <div className="mt-2 space-y-1 text-xs text-slate-500 dark:text-slate-400">
-                                <p className="flex items-center gap-1"><FiMapPin className="text-[10px]" /> Pickup: {ord.pickupLocation}</p>
-                                <p className="flex items-center gap-1"><FiClock className="text-[10px]" /> Deliver To: {ord.dropHostel}</p>
-                                <p className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-850 font-semibold text-[10px] text-slate-700 dark:text-slate-350">
-                                  Student Contact: {ord.student?.name} ({ord.student?.phone})
-                                </p>
-                              </div>
-                            </div>
-
-                            {/* Verification OTP console */}
-                            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                              {ord.status === 'accepted' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handlePickupOrder(ord._id)}
-                                  className="w-full px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs transition-colors"
-                                >
-                                  Confirm Pickup
-                                </button>
-                              )}
-                              {ord.status === 'picked_up' && (
-                                Date.parse(ord.otpExpiresAt) <= Date.now() || ord.otpAttempts >= 5 ? (
-                                  <p className="text-xs text-slate-500">Check the order for the delivery code status.</p>
-                                ) : (
-                                  <>
-                                    <label className="block text-[9px] font-bold text-slate-450 dark:text-slate-500 uppercase tracking-widest">
-                                      Enter Student's Verification OTP
-                                    </label>
-                                    <div className="flex gap-2">
-                                      <input
-                                        type="text"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        placeholder="6-digit OTP"
-                                        value={otpInputs[ord._id] || ''}
-                                        onChange={(e) => setOtpInputs({ ...otpInputs, [ord._id]: e.target.value })}
-                                        className="flex-grow px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-750 rounded-xl text-xs font-mono tracking-widest focus:outline-none"
-                                      />
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCompleteOrder(ord._id)}
-                                        className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition-colors"
-                                      >
-                                        Verify
-                                      </button>
-                                    </div>
-                                  </>
-                                )
-                              )}
-
-                              <Link
-                                to={`/order/${ord._id}`}
-                                className="w-full py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1"
-                              >
-                                <FiEye /> View Order & Chat
-                              </Link>
-
-                              {ord.status === 'accepted' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleCancelOrder(ord._id)}
-                                  className="w-full py-1 bg-red-50 hover:bg-red-100 dark:bg-red-950/10 text-red-650 hover:text-red-500 rounded-lg text-[10px] font-bold transition-all"
-                                >
-                                  Cancel Delivery Run
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Public Feed Orders */}
                   <div className="space-y-4">
                     <div className="flex items-center justify-between">
                       <h3 className="font-extrabold text-base text-slate-800 dark:text-white flex items-center gap-2">
-                        <FiTrendingUp className="text-indigo-650 dark:text-indigo-400" /> Public Campus Feed
+                        <FiTrendingUp className="text-indigo-700 dark:text-indigo-400" /> Available requests
                       </h3>
                     </div>
 
@@ -761,7 +644,7 @@ export const Dashboard = () => {
                     />
                     
                     {feedError ? (
-                      <div role="alert" className="text-sm text-rose-600">Could not load requests. <button type="button" className="underline" onClick={fetchPublicOrders}>Retry</button></div>
+                      <div role="alert" className="text-sm text-rose-700 dark:text-rose-300">Could not load requests. <button type="button" className="underline" onClick={fetchPublicOrders}>Retry</button></div>
                     ) : searchPending || (loadingPublicOrders && !feed) ? (
                       /* Skeleton Loading Cards */
                       <div className="grid sm:grid-cols-2 gap-4">
@@ -788,13 +671,13 @@ export const Dashboard = () => {
                       </div>
                     ) : orders.length === 0 && !hasActiveFilters ? (
                       /* Empty State Case A: No pending orders on campus */
-                      <div className="p-8 rounded-3xl border border-dashed border-slate-250 dark:border-slate-800 text-center text-slate-450 dark:text-slate-500">
+                      <div className="p-8 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-slate-600 dark:text-slate-400">
                         <p className="text-xs">No pending requests available on campus right now. Check back soon!</p>
                       </div>
                     ) : orders.length === 0 ? (
                       /* Empty State Case B: Orders exist, but none match filters */
                       <div className="p-8 rounded-3xl border border-dashed border-slate-200 dark:border-slate-800 text-center space-y-3">
-                        <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-450 dark:text-slate-500 flex items-center justify-center text-lg mx-auto">
+                        <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 flex items-center justify-center text-lg mx-auto">
                           <FiSearch />
                         </div>
                         <div>
@@ -821,7 +704,7 @@ export const Dashboard = () => {
                                 <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-400 text-[10px] font-bold uppercase tracking-wider">
                                   {ord.category}
                                 </span>
-                                <span className="font-extrabold text-indigo-650 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
+                                <span className="font-extrabold text-indigo-700 dark:text-indigo-400 text-sm">₹{ord.rewardAmount} Reward</span>
                               </div>
 
                               <Link to={`/order/${ord._id}`} className="hover:underline">
@@ -837,7 +720,7 @@ export const Dashboard = () => {
                             <div className="flex gap-2">
                               <Link
                                 to={`/order/${ord._id}`}
-                                className="py-2 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold rounded-xl text-xs transition-all flex items-center justify-center"
+                                className="py-2 px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl text-xs transition-all flex items-center justify-center"
                                 title="View Details & Location"
                               >
                                 <FiEye />
@@ -845,7 +728,7 @@ export const Dashboard = () => {
                               <button
                                 type="button"
                                 onClick={() => handleAcceptOrder(ord._id)}
-                                className="flex-grow py-2 bg-indigo-600 hover:bg-indigo-550 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-650/5 transition-all flex items-center justify-center gap-1"
+                                className="flex-grow py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs shadow-md shadow-indigo-600/5 transition-all flex items-center justify-center gap-1"
                               >
                                 <MdOutlineDeliveryDining className="text-base" /> Accept Delivery
                               </button>
@@ -869,7 +752,7 @@ export const Dashboard = () => {
                             type="button"
                             onClick={() => handlePublicPageChange(publicPagination.page - 1)}
                             disabled={publicPagination.page <= 1 || loadingPublicOrders}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                           >
                             <FiChevronLeft className="w-3.5 h-3.5" />
                             <span>Previous</span>
@@ -879,7 +762,7 @@ export const Dashboard = () => {
                             type="button"
                             onClick={() => handlePublicPageChange(publicPagination.page + 1)}
                             disabled={publicPagination.page >= publicPagination.totalPages || loadingPublicOrders}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed transition-all"
                           >
                             <span>Next</span>
                             <FiChevronRight className="w-3.5 h-3.5" />
@@ -894,11 +777,9 @@ export const Dashboard = () => {
             </div>
           )}
 
-          {/* Real Financial Transaction History Ledger (Unit 6) */}
-          <TransactionHistory refreshTrigger={txRefreshTrigger} />
 
           {/* Past Order Delivery History Logs */}
-          <div className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-xl space-y-4">
+          <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-4">
             <div>
               <h4 className="font-extrabold text-slate-800 dark:text-white">Past Delivery Orders</h4>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -908,10 +789,10 @@ export const Dashboard = () => {
             {pastOrders.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400">No completed or cancelled orders on record.</p>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
+              <div tabIndex={0} role="region" aria-label="Past orders table" className="overflow-x-auto">
+                <table className="w-full min-w-[25rem] text-left text-sm border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-450 uppercase text-[10px] tracking-wider">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 uppercase text-[10px] tracking-wider">
                       <th className="py-2.5 font-bold">Item</th>
                       <th className="py-2.5 font-bold">Type</th>
                       <th className="py-2.5 font-bold">Reward</th>
@@ -921,7 +802,7 @@ export const Dashboard = () => {
                   </thead>
                   <tbody>
                     {pastOrders.map((ord) => (
-                      <tr key={ord._id} className="border-b border-slate-100 dark:border-slate-850 hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors">
+                      <tr key={ord._id} className="border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors">
                         <td className="py-3 font-semibold text-slate-800 dark:text-slate-200">
                           <Link to={`/order/${ord._id}`} className="hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline">
                             {ord.itemName}
@@ -932,8 +813,8 @@ export const Dashboard = () => {
                         <td className="py-3">
                           <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                             ord.status === 'delivered'
-                              ? 'bg-emerald-50 text-emerald-705 dark:bg-emerald-950/30 dark:text-emerald-400' 
-                              : 'bg-red-50 text-red-650 dark:bg-red-950/30 dark:text-red-400'
+                              ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400'
+                              : 'bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400'
                           }`}>
                             {ord.status}
                           </span>
@@ -955,6 +836,136 @@ export const Dashboard = () => {
           </div>
 
         </section>
+        {/* Profile Card & Wallet Left Panel */}
+        <section className="min-w-0 lg:col-span-4 space-y-4">
+
+          {/* User Profile Info Card */}
+          <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm relative overflow-hidden">
+            <div className="flex items-center gap-4">
+              <img
+                src={user?.profilePhoto || `https://api.dicebear.com/7.x/initials/svg?seed=${user?.name || 'User'}`}
+                alt="Profile"
+                className="w-12 h-12 shrink-0 rounded-2xl object-cover border border-slate-200 dark:border-slate-800"
+              />
+              <div>
+                <h3 className="font-extrabold text-slate-800 dark:text-white text-lg flex items-center gap-1.5">
+                  {user?.name}
+                  {activeTab === "partner" && user?.isVerifiedPartner && (
+                    <span className="p-0.5 rounded-full bg-amber-500 text-white text-[10px] title-badge" title="Verified Gold Partner">
+                      <FiAward />
+                    </span>
+                  )}
+                </h3>
+                <p className="break-all text-sm text-slate-600 dark:text-slate-400">{user?.email}</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400 text-[10px] font-bold uppercase tracking-wider">
+                    {user?.role}
+                  </span>
+                  {activeTab === 'partner' && user?.statusBadge === 'trusted' && (
+                    <span className="px-2 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950 text-teal-700 dark:text-teal-400 text-[10px] font-bold uppercase tracking-wider">
+                      Trusted Partner
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Micro Stats Grid */}
+            <div className="grid grid-cols-3 gap-3 mt-6 pt-6 border-t border-slate-200/50 dark:border-slate-800/50 text-center">
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Deliveries</p>
+                <p className="text-base font-black text-indigo-700 dark:text-indigo-400">{user?.totalDeliveries || 0}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Rating</p>
+                <p className="text-base font-black text-indigo-700 dark:text-indigo-400">{user?.totalReviews > 0 ? user.averageRating.toFixed(1) : 'No reviews'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">Completion</p>
+                <p className="text-base font-bold text-indigo-700 dark:text-indigo-300">{user?.totalDeliveries > 0 || (user?.completionRate >= 0 && user.completionRate < 100) ? user.completionRate + "%" : "No data"}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Double-Ledger Wallet Balance Panel */}
+          <div id="wallet" tabIndex={-1} className="scroll-mt-40 p-4 sm:p-6 rounded-2xl bg-gradient-to-br from-indigo-900 to-indigo-950 text-white border border-indigo-900/30 shadow-sm space-y-4">
+            <div className="flex justify-between items-center">
+              <span className="text-xs font-bold text-indigo-200 uppercase tracking-widest">Simulated wallet</span>
+              <FiCreditCard className="text-xl text-indigo-300" />
+            </div>
+            <h2 className="text-3xl font-black font-display tracking-tight flex items-baseline">
+              ₹{user?.walletBalance || 0}
+            </h2>
+
+            <p className="text-sm text-indigo-200">Top-ups and rewards use simulated funds.</p>
+            <a href="#transactions" className="inline-block text-sm font-semibold text-white underline underline-offset-4">View transactions</a>
+            {/* Quick Wallet deposit simulator */}
+            <form onSubmit={handleWalletDeposit} className="pt-2 flex gap-2">
+              <div className="relative min-w-0 flex-grow">
+                <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-indigo-300 pointer-events-none">
+                  ₹
+                </span>
+                <input
+                  type="number"
+                  aria-label="Simulated top-up amount in rupees"
+                  required
+                  min="0.01"
+                  max="10000"
+                  step="0.01"
+                  placeholder="500"
+                  value={walletAmount}
+                  onChange={(e) => setWalletAmount(e.target.value)}
+                  className="w-full pl-7 pr-3 py-2 bg-white/10 border border-white/20 rounded-xl text-white placeholder-indigo-300 focus:outline-none focus:ring-2 focus:ring-white/20 text-xs font-medium"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submittingWallet}
+                className="px-4 py-2 bg-white hover:bg-slate-100 text-indigo-900 font-bold rounded-xl text-xs transition-colors flex-shrink-0"
+              >
+                {submittingWallet ? 'Adding...' : 'Simulate top-up'}
+              </button>
+            </form>
+          </div>
+
+          {/* Optional delivery partner verification */}
+          {activeTab === "partner" && <div className="p-4 sm:p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/50 dark:border-slate-800/50 shadow-sm space-y-4">
+            <h4 className="font-bold text-sm text-slate-800 dark:text-white flex items-center gap-1.5">
+              <FiShield className="text-indigo-600 dark:text-indigo-400" /> Partner verification
+            </h4>
+
+            {user?.isVerifiedPartner ? (
+              <div className="space-y-3">
+                <div className="p-3 bg-emerald-500/10 rounded-xl border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-xs flex items-center gap-2">
+                  <FiCheckCircle className="text-lg flex-shrink-0" />
+                  <span>Your verified partner badge is active.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRefundSecurityDeposit}
+                  className="w-full py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl text-xs transition-all"
+                >
+                  Refund ₹500 Security Deposit
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  Get an optional verified partner badge by reserving a refundable ₹500 deposit from your simulated wallet.
+                </p>
+                <button
+                  type="button"
+                  onClick={handlePaySecurityDeposit}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-xl text-xs shadow-lg shadow-indigo-600/10 hover:shadow-indigo-600/20 transition-all flex items-center justify-center gap-1"
+                >
+                  Pay ₹500 Deposit & Verify
+                </button>
+              </div>
+            )}
+          </div>}
+        </section>
+
+        <div className="min-w-0 lg:col-span-12"><TransactionHistory refreshTrigger={txRefreshTrigger} /></div>
       </main>
 
       {/* Creation modal injection */}
