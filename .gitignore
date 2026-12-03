@@ -9,6 +9,7 @@ build/
 .env
 .env.*
 !.env.example
+/docs/reconciliation.local.md
 
 # Logs
 *.log

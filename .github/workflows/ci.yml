@@ -1,0 +1,52 @@
+name: Verify Gate2Hostel
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend && npm ci --prefix frontend
+      - name: Syntax, lint and production build
+        env:
+          VITE_API_URL: /api
+        run: |
+          find backend -path '*/node_modules' -prune -o -type f -name '*.js' -print0 | xargs -0 -n 1 node --check
+          npm run lint --prefix frontend
+          npm run build --prefix frontend
+      - name: Start disposable MongoDB replica set and standalone
+        run: |
+          docker run -d --name gate2hostel-rs -p 127.0.0.1:27017:27017 mongo:8.0 --replSet rs0 --bind_ip_all
+          docker run -d --name gate2hostel-standalone -p 127.0.0.1:27018:27017 mongo:8.0
+          wait_mongo() {
+            for _ in {1..30}; do
+              if docker exec "$1" mongosh --quiet --eval "$2" > /dev/null 2>&1; then return 0; fi
+              sleep 2
+            done
+            return 1
+          }
+          wait_mongo gate2hostel-rs 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'
+          docker exec gate2hostel-rs mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
+          wait_mongo gate2hostel-rs 'quit(db.adminCommand({ hello: 1 }).isWritablePrimary ? 0 : 1)'
+          wait_mongo gate2hostel-standalone 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'
+      - name: Isolated regression tests
+        working-directory: backend
+        env:
+          GATE2HOSTEL_TEST_MONGO_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
+          GATE2HOSTEL_TEST_STANDALONE_URI: mongodb://127.0.0.1:27018/?directConnection=true
+        run: node --test --test-concurrency=1 tests/*.test.js
+      - name: Remove disposable databases
+        if: always()
+        run: docker rm -f gate2hostel-rs gate2hostel-standalone 2>/dev/null || true

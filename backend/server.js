@@ -14,6 +14,8 @@ import { startOrderNotificationWorker } from './utils/orderNotifications.js';
 
 import validateEnv from './utils/validateEnv.js';
 import connectDB from './config/db.js';
+import { mountFrontend } from './config/frontend.js';
+import { requireWalletTransactions } from './utils/wallet.js';
 import errorHandler from './middlewares/errorMiddleware.js';
 import Order from './models/Order.js';
 
@@ -29,6 +31,7 @@ import notificationRoutes from './routes/notificationRoutes.js';
 
 // Load Env variables and validate critical secrets fail-fast
 dotenv.config();
+process.env.FRONTEND_URL ||= process.env.RENDER_EXTERNAL_URL || '';
 validateEnv();
 
 const app = express();
@@ -217,12 +220,16 @@ io.on('connection', (socket) => {
   });
 });
 
+app.use('/api', (_req, _res, next) => next(new ApiError('API endpoint not found', 404)));
+if (process.env.SERVE_FRONTEND === 'true') mountFrontend(app, frontendOrigin);
+
 // Global Error Handler
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
 await connectDB();
+if (process.env.NODE_ENV === 'production') await requireWalletTransactions();
 server.once('close', startOrderNotificationWorker(io));
-server.listen(PORT, () => {
+server.listen({ port: Number(PORT), host: process.env.BIND_HOST }, () => {
   console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
 });

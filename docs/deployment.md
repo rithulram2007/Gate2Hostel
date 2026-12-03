@@ -1,0 +1,39 @@
+# Gate2Hostel deployment and demo
+
+## Hosting
+
+Use one Render Node web service for Express, Socket.IO, and the built React frontend, with a separate MongoDB Atlas Free (M0) replica set. This keeps browser requests, Socket.IO, and the refresh cookie on one origin and works with Render's included hostname. Render Free is suitable for a placement demo. It sleeps after 15 minutes without inbound traffic and may take about a minute to wake. For a scheduled interview or regular use, consider a paid always-on Render plan. Keep one backend instance because the current Socket.IO rooms and rate limits are process-local. Atlas M0 has 0.5 GB of storage and shared quotas. [Render free limits](https://render.com/docs/free) · [Render compute plans](https://render.com/docs/compute-plans) · [Atlas free limits](https://www.mongodb.com/docs/atlas/reference/free-shared-limitations/) · [MongoDB transaction support](https://www.mongodb.com/docs/manual/reference/command/#transactions)
+
+## Configure after deployment approval
+
+1. Create a fresh Atlas project and an M0 cluster in a region near the Render service. Create a MongoDB user with `readWrite` on a named demo database only. Copy the SRV driver connection string into Render as `MONGO_URI`, with the database name before `?`. Allowlist only Render's documented outbound CIDRs and any time-limited administrator IP needed for setup. Keep existing local user data out of the hosted demo. [Atlas network access](https://www.mongodb.com/docs/atlas/troubleshoot-connection/) · [Render outbound IPs](https://render.com/docs/outbound-ip-addresses)
+2. Connect the approved branch in Render and use the repository's [Blueprint](../render.yaml). It builds both packages from lockfiles, generates distinct JWT secrets, and runs the Node service with `/api/health`. Automatic deploys are off. Initial Blueprint creation can deploy a public service, so perform that step only after approval. Render supplies `PORT` and its external HTTPS origin. For a custom domain, set `FRONTEND_URL` to the final HTTPS origin with no trailing slash. Use that origin consistently for email links, OAuth, and browser access. [Blueprint specification](https://render.com/docs/blueprint-spec) · [Render service configuration](https://render.com/docs/web-services) · [Render environment variables](https://render.com/docs/environment-variables)
+3. Set the provider variables below, then approve a build. Build-time variables begin with `VITE_` and are visible to the browser. Keep `VITE_API_URL=/api`. Keep `SERVE_FRONTEND=true` and one trusted proxy hop for the direct Render ingress. Review the trusted-hop count if you add a proxy. Production requires `MONGO_URI`, an origin, and distinct high-entropy JWT secrets of at least 32 bytes. `JWT_ACCESS_EXPIRE` and `JWT_REFRESH_EXPIRE` default to `15m` and `7d`.
+4. Smoke-test the approved instance before sharing it. Check `/api/health` and direct loads of `/login` and an emailed verification link. In browser developer tools, confirm `Secure`, `HttpOnly` and `SameSite=Lax` on the refresh cookie and a WebSocket upgrade at `/socket.io/`. Sign in, reload, log out, and confirm the session is revoked. Verify an unapproved `Origin` gets `403`. In the fresh database, complete a simulated top-up, order reservation, pickup, handoff and payout, plus a separate cancellation and refund. Confirm private attachments require participant authentication. A successful health check alone does not test SMTP, Google, Cloudinary, or a wallet commit.
+5. If the hosted demo needs an admin, have an authorized operator elevate one specifically approved, already verified campus account in the new demo database. Verify the matched account before applying the `admin` role, then sign in again and check `/admin`. Keep admin credentials private.
+
+### SMTP and campus verification
+
+1. In a transactional mail provider such as Brevo, verify the sender and authenticate its domain with the provider's DNS records. Use a sender address authorized for that domain.
+2. Generate an SMTP key. Set `EMAIL_HOST=smtp-relay.brevo.com`, `EMAIL_PORT=2525`, `EMAIL_USER` to the SMTP login, `EMAIL_PASS` to the SMTP key, and `EMAIL_FROM` to the verified sender. Port 2525 matches Brevo's supported ports and avoids the ports blocked by Render Free. The app requires TLS on authenticated SMTP connections. [Brevo SMTP setup](https://help.brevo.com/hc/en-us/articles/7924908994450-Send-transactional-emails-using-Brevo-SMTP) · [Render SMTP restrictions](https://render.com/docs/free)
+3. From the hosted service, verify that an eligible campus inbox receives the verification and password reset links. Check that both use the final HTTPS origin, work once, and expire. If 2525 is unavailable for your account or network, confirm an allowed TLS SMTP route before opening registration.
+
+### Google sign-in
+
+1. In Google Auth Platform, configure Branding and Audience. Set the audience to match your authorization, and add approved campus accounts as test users if the project uses External testing.
+2. Create a **Web application** client and add the final frontend HTTPS origin to **Authorized JavaScript origins**. For a separate development OAuth client, add `http://localhost` and `http://localhost:5173` if using the Vite dev server. The current sign-in uses the browser callback, so it does not need a redirect URI.
+3. Set the same public client ID as `GOOGLE_CLIENT_ID` on the backend and `VITE_GOOGLE_CLIENT_ID` at frontend build time. Rebuild the frontend after any change. The app validates the ID token audience and verified campus email. Test with an eligible campus account and confirm an ineligible account is rejected. [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+
+### Cloudinary uploads
+
+1. Use a dedicated product environment for staging or the demo. In the Cloudinary Console, obtain its cloud name, API key and API secret. Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and `CLOUDINARY_API_SECRET` in the backend environment only.
+2. Place an order in the isolated hosted database with a synthetic JPEG, PNG or WebP under 5 MB. Check that its delivery type is `authenticated`. Confirm its unsigned delivery URL fails and that the app serves the attachment to the requester and assigned partner only. Test an unauthenticated request, a nonparticipant, and a released partner. [Cloudinary media access controls](https://cloudinary.com/documentation/control_access_to_media)
+3. Review the [legacy-media plan](reconciliation.md#legacy-cloudinary-attachments) before any transfer of historical media.
+
+## Reproducible local demo
+
+1. Install Node.js 24 and start your existing local MongoDB replica set `rs0`. From the repository root, run `npm ci --prefix backend` and `npm ci --prefix frontend`.
+2. Run `node backend/scripts/demo.js`. It builds the same-origin frontend, binds the demo and an SMTP capture relay to loopback, and creates a randomly named database on the local replica set. It verifies accounts through the relay and seeds synthetic orders, chat, reviews, a complaint, a simulated payout and a refund. The script prints the website URL and a temporary access file with generated account credentials. No email leaves the machine.
+3. Open the printed URL. Sign in with the student account for orders and wallet, the delivery account for **Partner mode**, and the admin account for `/admin`. The access file has direct links to sample orders. Use separate browser profiles or sign out when switching accounts. Stop with `Ctrl+C` to drop the disposable database and remove the temporary access file.
+
+GitHub Actions runs the production build and integration tests with two temporary MongoDB containers, one replica set and one standalone for the fallback rejection test. The workflow uses no provider credentials and has no deployment job. [CI workflow](../.github/workflows/ci.yml)

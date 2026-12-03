@@ -2,6 +2,8 @@
 
 A modern, secure, full-stack peer-to-peer campus delivery platform designed for university students. Gate2Hostel bridges hostel students who need items delivered from campus gates or stores with fellow student delivery partners heading in the same direction.
 
+[Deployment, provider setup and local demo](docs/deployment.md) · [Read-only reconciliation and media review](docs/reconciliation.md)
+
 ---
 
 ## 📋 Table of Contents
@@ -167,7 +169,7 @@ npm run dev
 |---|---|---|
 | `PORT` | Express server port | `5000` |
 | `NODE_ENV` | Environment mode | `development` |
-| `MONGO_URI` | MongoDB connection string | `mongodb://localhost:27017/gate2hostel` |
+| `MONGO_URI` | MongoDB replica-set connection string | `mongodb://127.0.0.1:27017/gate2hostel?replicaSet=rs0` |
 | `JWT_ACCESS_SECRET` | Secret key for JWT access tokens | Random high-entropy string |
 | `JWT_REFRESH_SECRET` | Secret key for JWT refresh tokens | Random high-entropy string |
 | `JWT_ACCESS_EXPIRE` | Access token lifetime | `15m` |

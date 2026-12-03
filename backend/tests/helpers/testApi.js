@@ -16,7 +16,7 @@ async function freePort() {
   return port;
 }
 
-export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MONGO_URI || 'mongodb://127.0.0.1:27017') {
+export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MONGO_URI || 'mongodb://127.0.0.1:27017', { serveFrontend = false, production = false } = {}) {
   const uri = new URL(target);
   if (uri.protocol !== 'mongodb:' || !['127.0.0.1', 'localhost'].includes(uri.hostname) || uri.username || uri.password) {
     throw new Error('Integration tests require an isolated loopback MongoDB address');
@@ -42,19 +42,23 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
   });
 
   const port = await freePort();
+  const url = 'http://127.0.0.1:' + port;
   child = spawn(process.execPath, ['server.js'], {
     cwd: new URL('../../', import.meta.url),
     env: {
       ...process.env,
       PORT: String(port),
       MONGO_URI: mongoUri,
-      NODE_ENV: 'test',
+      NODE_ENV: production ? 'production' : 'test',
+      SERVE_FRONTEND: String(serveFrontend),
+      BIND_HOST: '127.0.0.1',
       EMAIL_HOST: '127.0.0.1',
       EMAIL_PORT: String(mailbox.port),
       EMAIL_FROM: 'gate2hostel@example.invalid',
       EMAIL_USER: '',
       EMAIL_PASS: '',
-      FRONTEND_URL: 'http://localhost:5173',
+      FRONTEND_URL: serveFrontend ? url : 'http://localhost:5173',
+      GOOGLE_CLIENT_ID: '',
       CLOUDINARY_CLOUD_NAME: '',
       JWT_ACCESS_SECRET: accessSecret,
       JWT_REFRESH_SECRET: randomUUID()
@@ -91,9 +95,8 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
   }
   assert.equal(health?.status, 200, `local test API should start (process exit: ${child.exitCode ?? 'running'})`);
 
-  async function registerVerified(name, profile = {}) {
+  async function registerVerified(name, profile = {}, password = 'test-password-only') {
     const email = name + '@vitstudent.ac.in';
-    const password = 'test-password-only';
     const post = (route, body) => request(route, { method: 'POST', body });
     assert.equal((await post('/auth/register', { name, email, ...profile })).status, 202);
     const token = await mailbox.receive(email, 'verify-email');
@@ -103,5 +106,5 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
     return login;
   }
 
-  return { database, request, accessSecret, registerVerified, mailbox, url: 'http://127.0.0.1:' + port };
+  return { database, request, accessSecret, registerVerified, mailbox, url };
 }

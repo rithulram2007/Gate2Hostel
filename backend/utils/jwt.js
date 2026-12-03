@@ -26,7 +26,7 @@ export const verifyRefreshToken = (token) => verify(token, process.env.JWT_REFRE
 const refreshCookieOptions = () => ({
   httpOnly: true,
   secure: process.env.NODE_ENV === 'production',
-  sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax'
+  sameSite: process.env.NODE_ENV === 'production' && process.env.SERVE_FRONTEND !== 'true' ? 'none' : 'lax'
 });
 export const sendRefreshTokenCookie = (res, token) => {
   res.cookie('refreshToken', token, { ...refreshCookieOptions(), expires: new Date(jwt.decode(token).exp * 1000) });

@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import { useAuth } from '../hooks/useAuth';
 
 import { RealtimeContext } from './appContexts';
-const socketUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/api\/?$/, '');
+const socketUrl = new URL(import.meta.env.VITE_API_URL || 'http://localhost:5000/api', window.location.origin).origin;
 
 export function RealtimeProvider({ children }) {
   const { accessToken, refreshAccessToken } = useAuth();
