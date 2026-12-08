@@ -4,10 +4,11 @@ import User from '../models/User.js';
 import Transaction from '../models/Transaction.js';
 import ApiError from '../utils/apiError.js';
 import { legacyAmount, parseAmount } from '../utils/money.js';
-import { assignmentKey, discoveryHostel, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
+import { assignmentKey, discoveryHostel, discoveryTitle, orderChatRoom, orderPreview } from '../utils/orderAccess.js';
 import { flushOrderNotifications, orderNotificationEvent } from '../utils/orderNotifications.js';
 import { applyWalletChange, findReceipt, loadWallet, recordWalletEntry, requireWalletTransactions, saveReceipt, walletRequest, walletTransaction } from '../utils/wallet.js';
 import { downloadPrivateImage, uploadImage } from '../config/cloudinary.js';
+import { otpRetryAfter, queueOtpVerification, recordOtpFailure } from '../middlewares/rateLimiters.js';
 
 const OTP_LIFETIME = 30 * 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
@@ -96,7 +97,7 @@ export const createOrder = async (req, res, next) => {
     if (!result.replayed) {
       notifyOrder(req.io, order);
       req.io.emit('order_created', {
-        id: order.id, category: order.category, itemName: order.itemName, pickupLocation: order.pickupLocation,
+        id: order.id, category: order.category, itemName: discoveryTitle(order), pickupLocation: order.pickupLocation,
         dropHostel: discoveryHostel(order.dropHostel), rewardAmount: order.rewardAmount, expectedTime: order.expectedTime
       });
     }
@@ -383,12 +384,17 @@ export const renewOrderOtp = async (req, res, next) => {
 };
 
 // @desc    Confirm delivery with the active requester's code
-export const completeOrder = async (req, res, next) => {
+export const completeOrder = (req, res, next) => {
   const otp = typeof req.body?.otp === 'string' || typeof req.body?.otp === 'number'
     ? String(req.body.otp).trim()
     : '';
   if (!/^\d{6}$/.test(otp)) return next(new ApiError('Enter a six-digit delivery code', 400));
+  return queueOtpVerification(req.user.id, () => verifyDelivery(req, res, next, otp));
+};
 
+const lockedOtpMessage = 'Delivery code locked. The requester can renew it once it expires.';
+
+async function verifyDelivery(req, res, next, otp) {
   try {
     const activeOrder = {
       _id: req.params.id,
@@ -396,9 +402,11 @@ export const completeOrder = async (req, res, next) => {
       status: { $in: PICKED_UP_STATUSES },
       $expr: validOtp
     };
+    const retryAfter = await otpRetryAfter(req.user.id);
     const result = await walletTransaction(async (session) => {
       const prior = await priorSettlement(req.params.id, req.user.id, 'reward_received', DELIVERED_STATUSES, session);
       if (prior) return prior;
+      if (retryAfter) return null;
       const order = await Order.findOneAndUpdate(
         { ...activeOrder, otp },
         {
@@ -423,16 +431,18 @@ export const completeOrder = async (req, res, next) => {
     });
 
     if (!result) {
-      const failedAttempt = await Order.findOneAndUpdate(
+      const failedAttempt = !retryAfter && await Order.findOneAndUpdate(
         { ...activeOrder, otp: { $type: 'string', $ne: otp } },
         [{ $set: { otpAttempts: { $add: [{ $ifNull: ['$otpAttempts', 0] }, 1] } } }],
         { new: true }
       );
       if (failedAttempt) {
+        await recordOtpFailure(req.user.id);
         const remaining = MAX_OTP_ATTEMPTS - failedAttempt.otpAttempts;
+        if (!remaining) notifyOrder(req.io, failedAttempt, 'order_otp_locked');
         throw new ApiError(remaining > 0
           ? 'Invalid delivery code. Attempts remaining: ' + remaining + '.'
-          : 'Delivery code locked. The requester can renew it once it expires.', 400);
+          : lockedOtpMessage, 400);
       }
 
       const order = await requireParticipant(req.params.id, 'partner', req.user.id, '+otp');
@@ -444,7 +454,12 @@ export const completeOrder = async (req, res, next) => {
         throw new ApiError('Delivery code expired. Ask the requester to renew it.', 409);
       }
       if (order.otpAttempts >= MAX_OTP_ATTEMPTS) {
-        throw new ApiError('Delivery code locked. The requester can renew it once it expires.', 400);
+        throw new ApiError(lockedOtpMessage, 400);
+      }
+      if (retryAfter) {
+        res.set('Retry-After', String(retryAfter));
+        const minutes = Math.ceil(retryAfter / 60);
+        throw new ApiError(`Too many incorrect delivery codes on this account. Try again in about ${minutes} minute${minutes === 1 ? '' : 's'}.`, 429);
       }
       throw new ApiError('The delivery code changed. Check with the requester and try again.', 409);
     }
@@ -463,7 +478,7 @@ export const completeOrder = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
-};
+}
 
 const updateCompletionRate = async (partner, emptyRate = 100, session = null) => {
   const assigned = await Order.countDocuments({ partner: partner._id }).session(session);

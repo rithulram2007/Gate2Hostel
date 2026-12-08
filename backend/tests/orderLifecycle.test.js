@@ -104,13 +104,66 @@ test('parallel wrong codes are counted once each and capped across delivery endp
   const tries = await Promise.all(Array.from({ length: 6 }, (_, index) => (
     action(partner, id, index % 2 ? 'deliver' : 'complete', { otp: wrong })
   )));
-  assert.deepEqual(tries.map(({ status }) => status).sort(), [400, 400, 400, 400, 400, 429]);
-  assert.deepEqual(tries.filter(({ status }) => status === 400).map(({ body }) => body.message).sort(), [
+  assert.deepEqual(tries.map(({ status }) => status), Array(6).fill(400));
+  assert.deepEqual(tries.map(({ body }) => body.message).sort(), [
+    'Delivery code locked. The requester can renew it once it expires.',
     'Delivery code locked. The requester can renew it once it expires.',
     ...[1, 2, 3, 4].map((remaining) => 'Invalid delivery code. Attempts remaining: ' + remaining + '.')
   ]);
   assert.equal((await details(partner, id)).body.order.otpAttempts, 5);
   assert.equal((await action(owner, id, 'otp/renew')).status, 409);
+});
+
+test('only active-code failures count toward the account cooldown, with independent order and partner counters', { timeout: 30000 }, async (t) => {
+  const { owner, partner, other, action, details, create } = await setup(t);
+  const active = async (assignee) => {
+    const id = await create();
+    assert.equal((await action(assignee, id, 'accept')).status, 200);
+    assert.equal((await action(assignee, id, 'deliver', { otp: '123456' })).status, 409);
+    assert.equal((await action(assignee, id, 'pickup')).status, 200);
+    const { otp } = (await details(owner, id)).body.order;
+    return { id, otp, wrong: otp === '123456' ? '654321' : '123456' };
+  };
+  const first = await active(partner);
+  const second = await active(partner);
+  const third = await active(partner);
+  const otherPartnerOrder = await active(other);
+  const fail = (order) => action(partner, order.id, 'deliver', { otp: order.wrong });
+  const verify = (account, order) => action(account, order.id, 'complete', { otp: order.otp });
+
+  assert.equal((await verify(other, first)).status, 403);
+  for (let index = 0; index < 4; index++) assert.equal((await fail(first)).status, 400);
+  assert.equal((await details(partner, second.id)).body.order.otpAttempts, 0);
+  assert.equal((await verify(partner, second)).status, 200);
+  assert.equal((await fail(third)).status, 400);
+  assert.equal((await details(partner, first.id)).body.order.otpAttempts, 4);
+  const blocked = await verify(partner, third);
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.body.message, /incorrect delivery codes on this account/);
+  assert.ok(Number(blocked.retryAfter) > 0 && Number(blocked.retryAfter) <= 900);
+  assert.equal((await details(partner, third.id)).body.order.otpAttempts, 1);
+  assert.equal((await verify(partner, second)).body.replayed, true);
+  assert.equal((await verify(other, otherPartnerOrder)).status, 200);
+});
+
+test('a fresh order can be verified on the first attempt after five successful handoffs', { timeout: 30000 }, async (t) => {
+  const { database, owner, partner, as, action, details, create } = await setup(t);
+  for (let index = 0; index < 6; index++) {
+    const id = await create();
+    assert.equal((await action(partner, id, 'accept')).status, 200);
+    assert.equal((await action(partner, id, 'pickup')).status, 200);
+    const { otp, otpAttempts } = (await details(owner, id)).body.order;
+    assert.match(otp, /^\d{6}$/);
+    assert.equal(otpAttempts, 0);
+    const response = await action(partner, id, index % 2 ? 'deliver' : 'complete', { otp });
+    assert.equal(response.status, 200, response.body.message);
+    assert.equal(response.body.replayed, false);
+    assert.equal((await details(owner, id)).body.order.status, 'delivered');
+    assert.equal(await database.collection('transactions').countDocuments({
+      order: Types.ObjectId.createFromHexString(id), type: 'reward_received'
+    }), 1);
+  }
+  assert.equal((await as(partner, '/profile/me')).body.user.walletBalance, 120);
 });
 
 test('legacy orders, reopening, and cancellation retain history and refund behavior', { timeout: 30000 }, async (t) => {

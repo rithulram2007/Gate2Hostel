@@ -274,12 +274,12 @@ export const Profile = () => {
             </div>
           ) : reviews.length === 0 ? (
             /* Empty State */
-            <div className="p-8 rounded-2xl bg-slate-50/70 dark:bg-slate-850/40 border border-slate-100 dark:border-slate-800/80 text-center space-y-2">
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 flex items-center justify-center mx-auto text-xl">
+            <div className="p-8 rounded-2xl bg-slate-50/70 dark:bg-slate-950 border border-slate-100 dark:border-slate-800/80 text-center space-y-2">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-amber-400 flex items-center justify-center mx-auto text-xl">
                 <FiStar />
               </div>
-              <h4 className="text-sm font-bold text-slate-700 dark:text-slate-200">No reviews yet</h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+              <h4 className="text-sm font-bold text-slate-700 dark:text-slate-100">No reviews yet</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-300 max-w-sm mx-auto">
                 Completed campus delivery ratings and feedback for this user will appear here.
               </p>
             </div>

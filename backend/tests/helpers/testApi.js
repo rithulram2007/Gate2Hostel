@@ -82,6 +82,7 @@ export async function createTestApi(t, target = process.env.GATE2HOSTEL_TEST_MON
     return {
       status: response.status,
       cookie: response.headers.get('set-cookie'),
+      retryAfter: response.headers.get('retry-after'),
       body: await response.json()
     };
   }

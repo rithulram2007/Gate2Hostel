@@ -13,24 +13,27 @@ export async function seedDemo(fixture, password) {
     return response.body;
   };
   await expect(as(student, '/profile/wallet/deposit', 'POST', { amount: 150 }), 200);
-  const create = async (itemName) => (await expect(as(student, '/orders', 'POST', {
-    category: 'parcel', itemName, pickupLocation: 'Main Gate', dropHostel: 'MH-A', rewardAmount: 25,
+  await expect(as(partner, '/profile/update', 'PUT', { role: 'partner' }), 200);
+  await expect(as(partner, '/profile/wallet/deposit', 'POST', { amount: 600 }), 200);
+  await expect(as(partner, '/profile/partner/verify', 'POST', {}), 200);
+  const create = async (category, itemName, rewardAmount) => (await expect(as(student, '/orders', 'POST', {
+    category, itemName, pickupLocation: '1A Gate', dropHostel: 'MH-A', rewardAmount,
     expectedTime: new Date(Date.now() + 3600000).toISOString()
   }), 201)).order._id;
   const action = (account, id, name, body) => expect(as(account, `/orders/${id}/${name}`, 'PUT', body), 200);
 
-  const delivered = await create('Demo parcel already delivered');
+  const delivered = await create('parcel', 'DTDC Courier', 25);
   await action(partner, delivered, 'accept');
   await action(partner, delivered, 'pickup');
   const { order: { otp } } = await expect(as(student, '/orders/' + delivered), 200);
   await action(partner, delivered, 'deliver', { otp });
   await expect(as(student, '/reviews/' + delivered, 'POST', { rating: 5, comment: 'Demo handoff completed.' }), 201);
-  const cancelled = await create('Demo cancelled parcel');
+  const cancelled = await create('medicine', 'Medicine Pickup', 30);
   await action(student, cancelled, 'cancel');
-  const active = await create('Demo parcel at the gate');
+  const active = await create('shop', 'Blinkit Order', 25);
   await action(partner, active, 'accept');
   await expect(as(student, '/chat/' + active, 'POST', { content: 'Demo message: meet at the hostel entrance.' }), 201);
-  const available = await create('Demo parcel awaiting a partner');
+  const available = await create('restaurant', 'Swiggy Order', 30);
   const { complaint } = await expect(as(student, '/complaints', 'POST', {
     orderId: delivered, reportedUserId: partner.user._id, reason: 'Sample report for an administrator to review.'
   }), 201);

@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, { MemoryStore } from 'express-rate-limit';
 
 const accountLimiter = (limit, keyGenerator) => rateLimit({
   windowMs: 15 * 60 * 1000, limit, keyGenerator,
@@ -47,18 +47,32 @@ export const registerLimiter = rateLimit({
   }
 });
 
-// Rate limiter for OTP verification attempts on order completion
-export const otpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 OTP verification attempts per window
-  keyGenerator: (req) => req.user?.id || req.ip,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many OTP verification attempts, please try again after 15 minutes'
+const otpFailures = new MemoryStore();
+otpFailures.init({ windowMs: 15 * 60 * 1000 });
+
+const pendingOtpVerifications = new Map();
+
+// Finish checking and recording one guess before the next request for this account.
+export async function queueOtpVerification(userId, verify) {
+  const pending = pendingOtpVerifications.get(userId) ?? Promise.resolve();
+  const result = pending.catch(() => {}).then(verify);
+  pendingOtpVerifications.set(userId, result);
+  try {
+    return await result;
+  } finally {
+    if (pendingOtpVerifications.get(userId) === result) pendingOtpVerifications.delete(userId);
   }
-});
+}
+
+export async function otpRetryAfter(userId) {
+  const window = await otpFailures.get(userId);
+  if (!window || window.totalHits < 5) return 0;
+  return Math.max(0, Math.ceil((window.resetTime.getTime() - Date.now()) / 1000));
+}
+
+export function recordOtpFailure(userId) {
+  return otpFailures.increment(userId);
+}
 
 export const otpRenewalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

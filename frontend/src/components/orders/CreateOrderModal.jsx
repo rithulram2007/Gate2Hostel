@@ -3,11 +3,19 @@ import { FiX, FiPlus, FiAlertCircle } from 'react-icons/fi';
 import { MdOutlineFastfood } from 'react-icons/md';
 import Modal from '../common/Modal';
 
+const requestExamples = {
+  restaurant: 'Swiggy Order',
+  shop: 'Blinkit Order',
+  parcel: 'DTDC Courier',
+  medicine: 'Medicine Pickup',
+  others: 'Stationery Pickup'
+};
+
 export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalance }) => {
   const [formData, setFormData] = useState({
     category: 'restaurant',
     itemName: '',
-    pickupLocation: '',
+    pickupLocation: '1A Gate',
     dropHostel: 'MH-A',
     rewardAmount: 20,
     expectedTime: '',
@@ -106,7 +114,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
                 className="auth-field"
               >
                 <option value="restaurant">Restaurant Food</option>
-                <option value="shop">Shop / Grocery</option>
+                <option value="shop">Daily Essentials / Grocery</option>
                 <option value="parcel">Courier / Parcel</option>
                 <option value="medicine">Medicine</option>
                 <option value="others">Others</option>
@@ -115,7 +123,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
 
             <div>
               <label htmlFor="create-itemName" className="mb-1.5 block text-sm font-semibold text-slate-700 dark:text-slate-200">
-                Item Name(s)
+                Request title
               </label>
               <input
                 type="text"
@@ -123,7 +131,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
                 required
                 value={formData.itemName}
                 onChange={handleChange}
-                placeholder="Shawarma x2, Diet Coke"
+                placeholder={requestExamples[formData.category]}
                 className="auth-field"
               />
             </div>
@@ -140,7 +148,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
                 required
                 value={formData.pickupLocation}
                 onChange={handleChange}
-                placeholder="Main Gate - Al Maza"
+                placeholder="1A Gate or an agreed pickup point"
                 className="auth-field"
               />
             </div>
@@ -215,7 +223,7 @@ export const CreateOrderModal = ({ isOpen, onClose, onCreateSuccess, walletBalan
               rows="2"
               value={formData.specialInstructions}
               onChange={handleChange}
-              placeholder="Call after picking up, make it spicy, etc."
+              placeholder="Where to meet or what the partner needs to identify the pickup"
               className="auth-field"
             ></textarea>
           </div>

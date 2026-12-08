@@ -64,6 +64,7 @@ export const OrderDetails = () => {
   const { messages, loading: chatLoading, error: chatError, typing: typingUser, connected,
     hasOlder, fetchingOlder, loadOlder, refresh: refreshChat, addMessage } = useOrderChat(orderId, assignment, chatWritable);
   const pendingMessage = useRef(null);
+  const verifyingDelivery = useRef(false);
   const orderRequest = useRef(null);
   const chatPanelRef = useRef(null);
   const olderAnchor = useRef(null);
@@ -90,12 +91,13 @@ export const OrderDetails = () => {
   }, [axiosPrivate, hasPrivateAttachment, orderId]);
 
   useEffect(() => {
+    setOtpInput('');
     if (!otpExpiresAt) return;
     const remaining = Date.parse(otpExpiresAt) - Date.now();
     if (remaining <= 0) return;
     const timer = setTimeout(() => setExpiredOtpAt(otpExpiresAt), remaining);
     return () => clearTimeout(timer);
-  }, [otpExpiresAt]);
+  }, [orderId, otpExpiresAt]);
 
   // Check if current user has already reviewed the other party for this order
   const viewerId = user?._id;
@@ -191,6 +193,7 @@ export const OrderDetails = () => {
     const onFeed = onStatus;
     socket.on('order_status_change', onStatus);
     socket.on('order_otp_renewed', onStatus);
+    socket.on('order_otp_locked', onStatus);
     socket.on('order_feed_changed', onFeed);
     socket.on('order_cancelled', onFeed);
     socket.on('realtime_ready', update);
@@ -198,6 +201,7 @@ export const OrderDetails = () => {
       clearTimeout(timer);
       socket.off('order_status_change', onStatus);
       socket.off('order_otp_renewed', onStatus);
+      socket.off('order_otp_locked', onStatus);
       socket.off('order_feed_changed', onFeed);
       socket.off('order_cancelled', onFeed);
       socket.off('realtime_ready', update);
@@ -296,6 +300,7 @@ export const OrderDetails = () => {
   // Complete Order with OTP Action (for Partners)
   const handleCompleteOrder = async (e) => {
     e.preventDefault();
+    if (verifyingDelivery.current) return;
     if (!/^\d{6}$/.test(otpInput.trim())) {
       setErrorMsg('Enter the six-digit delivery code from the requester.');
       return;
@@ -303,6 +308,7 @@ export const OrderDetails = () => {
 
     setErrorMsg('');
     setSuccessMsg('');
+    verifyingDelivery.current = true;
     setSubmittingAction(true);
     try {
       const response = await axiosPrivate.put(`/orders/${orderId}/deliver`, { otp: otpInput.trim() });
@@ -320,6 +326,7 @@ export const OrderDetails = () => {
       setErrorMsg(err.response?.data?.message || 'Could not confirm delivery. Check the code and try again.');
       await fetchOrder();
     } finally {
+      verifyingDelivery.current = false;
       setSubmittingAction(false);
     }
   };
@@ -422,6 +429,9 @@ export const OrderDetails = () => {
   const canChat = isParticipant && Boolean(assignment);
   const otpExpired = !otpExpiresAt || expiredOtpAt === otpExpiresAt || Date.parse(otpExpiresAt) <= Date.now();
   const otpLocked = order.otpAttempts >= 5;
+  const otpExpiryTime = otpExpiresAt && new Date(otpExpiresAt).toLocaleTimeString([], {
+    hour: 'numeric', minute: '2-digit', second: '2-digit'
+  });
   const targetUser = isOwner ? order.partner : order.student;
   const targetRoleLabel = isOwner ? 'Delivery Partner' : 'Requester';
 
@@ -808,7 +818,9 @@ export const OrderDetails = () => {
                       Renew Delivery Code
                     </button>
                   ) : otpLocked ? (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">The code is locked. You can renew it after it expires.</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      The code is locked. You can renew it at <time dateTime={otpExpiresAt}>{otpExpiryTime}</time>.
+                    </p>
                   ) : (
                     <div className="flex items-center justify-between bg-white dark:bg-slate-900 px-4 py-3 rounded-xl border border-indigo-100 dark:border-indigo-900/30">
                       <span className="font-mono text-2xl font-black text-indigo-700 dark:text-indigo-300 tracking-widest select-all">
@@ -843,7 +855,9 @@ export const OrderDetails = () => {
               {/* Partner View: OTP Verification Form */}
               {isAssignedPartner && order.status === 'picked_up' && (otpExpired || otpLocked) && (
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {otpExpired ? 'The delivery code has expired. Ask the requester to renew it.' : 'The delivery code is locked until it expires.'}
+                  {otpExpired ? 'The delivery code has expired. Ask the requester to renew it.' : (
+                    <>The code is locked until <time dateTime={otpExpiresAt}>{otpExpiryTime}</time>. Ask the requester to renew it then.</>
+                  )}
                 </p>
               )}
               {isAssignedPartner && order.status === 'picked_up' && !otpExpired && !otpLocked && (

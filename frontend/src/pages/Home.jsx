@@ -10,10 +10,10 @@ export const Home = () => {
   const { darkMode, toggleTheme } = useTheme();
 
   const categories = [
-    { name: 'Food Delivery', icon: <MdFastfood />, desc: 'Pickups from campus gates and nearby restaurants.' },
-    { name: 'Parcels & Courier', icon: <MdCardGiftcard />, desc: 'Amazon, Flipkart, or custom packages from the Main Gate.' },
-    { name: 'Medicines', icon: <MdLocalPharmacy />, desc: 'Pickups from nearby pharmacies.' },
-    { name: 'Store Items', icon: <MdOutlineDeliveryDining />, desc: 'Stationery, snacks, or groceries from external stores.' }
+    { name: 'Food Delivery', icon: <MdFastfood />, desc: 'Pick up Zomato, Swiggy or restaurant deliveries such as KFC from 1A Gate.' },
+    { name: 'Courier Parcels', icon: <MdCardGiftcard />, desc: 'Collect a DTDC courier or similar parcel arranged for pickup at 1A Gate.' },
+    { name: 'Medicines', icon: <MdLocalPharmacy />, desc: 'Collect medicine deliveries from nearby pharmacies at the agreed pickup point.' },
+    { name: 'Daily Essentials', icon: <MdOutlineDeliveryDining />, desc: 'Pick up Blinkit or Zepto orders and other essentials delivered to 1A Gate.' }
   ];
 
   return (
@@ -87,7 +87,7 @@ export const Home = () => {
             </h1>
 
             <p className="text-slate-600 dark:text-slate-400 text-base sm:text-lg leading-relaxed max-w-xl">
-              Request a pickup for food, a parcel or an everyday essential. Another VIT Vellore student can accept your request and bring it to your hostel.
+              Request a pickup for food, parcels or daily essentials from 1A Gate to your hostel. A fellow VITian can bring it to you on the way back.
             </p>
 
             <div className="flex flex-col sm:flex-row items-center justify-start gap-3">
@@ -106,7 +106,8 @@ export const Home = () => {
             </div>
 
             <p className="max-w-xl border-t border-slate-200 pt-5 text-sm leading-relaxed text-slate-600 dark:border-slate-800 dark:text-slate-300">
-              <strong className="text-slate-900 dark:text-white">Already heading back from the gate?</strong> Choose a delivery that fits your route and earn a simulated wallet reward after handoff.
+              <strong className="text-slate-900 dark:text-white">Heading back from 1A Gate?</strong> Pick up a request on the way and earn a small reward.
+              <span className="mt-1 block text-xs">Wallet rewards are simulated.</span>
             </p>
           </div>
 
@@ -121,11 +122,11 @@ export const Home = () => {
               <div className="p-4 rounded-2xl bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-900/30 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold uppercase tracking-wider">Restaurant Food</span>
-                  <span className="font-extrabold text-indigo-600 dark:text-indigo-400 text-sm">₹60 Reward</span>
+                  <span className="font-extrabold text-indigo-600 dark:text-indigo-400 text-sm">₹30 Reward</span>
                 </div>
-                <h3 className="font-bold text-slate-800 dark:text-white text-sm">Al-Maza Chicken Shawarma x2</h3>
+                <h3 className="font-bold text-slate-800 dark:text-white text-sm">Zomato Order</h3>
                 <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>From: Main Gate</span>
+                  <span>From: 1A Gate</span>
                   <span>To: MH-Q Block</span>
                 </div>
               </div>
@@ -134,11 +135,11 @@ export const Home = () => {
               <div className="p-4 rounded-2xl bg-purple-50/50 dark:bg-purple-950/20 border border-purple-100/50 dark:border-purple-900/30 space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300 text-[10px] font-bold uppercase tracking-wider">Parcel</span>
-                  <span className="font-extrabold text-purple-600 dark:text-purple-400 text-sm">₹50 Reward</span>
+                  <span className="font-extrabold text-purple-600 dark:text-purple-400 text-sm">₹25 Reward</span>
                 </div>
-                <h3 className="font-bold text-slate-800 dark:text-white text-sm">Urgent Amazon parcel (Box)</h3>
+                <h3 className="font-bold text-slate-800 dark:text-white text-sm">DTDC Courier</h3>
                 <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>From: Main Gate Post</span>
+                  <span>From: 1A Gate</span>
                   <span>To: LH-D Block</span>
                 </div>
               </div>

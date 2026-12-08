@@ -67,13 +67,24 @@ test('order events, persistent unread notices and chat cursors recover across re
   let partnerSocket = await open(partner);
   const waitFor = (socket, event) => once(socket, event, { signal: AbortSignal.timeout(7500) });
   const as = (token, path, method, body) => request(path, apiOptions(token, method, body));
-  const create = () => as(owner, '/orders', 'POST', { category: 'parcel', itemName: 'Live parcel', pickupLocation: 'Gate',
-    dropHostel: 'MH-A', rewardAmount: 10, expectedTime: new Date(Date.now() + 3600000).toISOString() });
+  const create = () => as(owner, '/orders', 'POST', {
+    category: 'restaurant', itemName: 'Swiggy Order - private contents', pickupLocation: '1A Gate, east side',
+    specialInstructions: 'Meet by the pillar', dropHostel: 'MH-A', rewardAmount: 10,
+    expectedTime: new Date(Date.now() + 3600000).toISOString()
+  });
   assert.equal((await as(owner, '/profile/wallet/deposit', 'POST', { amount: 30 })).status, 200);
 
   const posted = waitFor(partnerSocket, 'order_created');
   const order = (await create()).body.order;
-  assert.equal((await posted)[0].id, order._id);
+  const [event] = await posted;
+  assert.equal(event.id, order._id);
+  assert.equal(event.itemName, 'Swiggy Order');
+  const path = '/orders/' + order._id;
+  const preview = (await as(partner, path)).body.order;
+  assert.equal(preview.itemName, 'Swiggy Order');
+  assert.equal(preview.pickupLocation, '1A Gate, east side');
+  assert.equal(preview.specialInstructions, undefined);
+  assert.equal((await as(partner, '/orders')).body.orders[0].itemName, 'Swiggy Order');
   const action = (token, name, data) => as(token, '/orders/' + order._id + '/' + name, 'PUT', data);
   const orderEvent = (status) => async (perform) => {
     const changed = waitFor(ownerSocket, 'order_status_change');
@@ -81,6 +92,9 @@ test('order events, persistent unread notices and chat cursors recover across re
     assert.equal((await changed)[0].status, status);
   };
   await orderEvent('accepted')(() => action(partner, 'accept'));
+  const assigned = (await as(partner, path)).body.order;
+  assert.equal(assigned.itemName, 'Swiggy Order - private contents');
+  assert.equal(assigned.specialInstructions, 'Meet by the pillar');
   await orderEvent('picked_up')(() => action(partner, 'pickup'));
   const join = (socket) => socket.timeout(3500).emitWithAck('join_room', order._id);
   assert.equal((await join(ownerSocket)).success, true);

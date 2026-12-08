@@ -44,7 +44,7 @@ export const ReviewCard = ({ review, isOwnReview = false, targetName = '' }) => 
             <h4 className="font-extrabold text-xs sm:text-sm text-slate-800 dark:text-white">
               {isOwnReview ? `Your Review for ${targetName || 'User'}` : reviewerName}
             </h4>
-            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-0.5">
+            <p className="text-[10px] text-slate-400 dark:text-slate-400 mt-0.5">
               Submitted on {formatDate(review.createdAt)}
             </p>
           </div>
@@ -66,7 +66,7 @@ export const ReviewCard = ({ review, isOwnReview = false, targetName = '' }) => 
               className={`text-base sm:text-lg ${
                 star <= rating
                   ? 'text-amber-500 fill-amber-500'
-                  : 'text-slate-200 dark:text-slate-700'
+                  : 'text-slate-200 dark:text-slate-500'
               }`}
             />
           ))}
@@ -76,11 +76,11 @@ export const ReviewCard = ({ review, isOwnReview = false, targetName = '' }) => 
         </div>
 
         {comment ? (
-          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-850/60 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed italic">
+          <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 leading-relaxed italic">
             "{comment}"
           </div>
         ) : (
-          <p className="text-[11px] text-slate-400 dark:text-slate-500 italic pl-1">
+          <p className="text-[11px] text-slate-400 dark:text-slate-400 italic pl-1">
             No written comment provided.
           </p>
         )}
